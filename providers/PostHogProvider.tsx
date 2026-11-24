@@ -13,7 +13,12 @@ if (typeof window !== 'undefined') {
     persistence: 'localStorage', // Cumplimiento Task 55.1
     capture_pageview: false, // Se gestiona manualmente por el router de Next.js
     capture_pageleave: true,
-    autocapture: false, // Desactivado para evitar saturación de eventos basura
+    autocapture: {
+      dom_event_allowlist: ['click'],
+      element_allowlist: ['button', 'a', 'input', 'select', 'textarea'],
+    }, // Autocapture selectivo para evitar ruido y sobrecarga (Task 56.2)
+    rageclick: true, // Detección de clics repetitivos por frustración (Task 56.2)
+    capture_dead_clicks: true, // Detección de clics en elementos sin respuesta (Task 56.2)
     disable_session_recording: true, // Prioridad al rendimiento y privacidad
   });
 }

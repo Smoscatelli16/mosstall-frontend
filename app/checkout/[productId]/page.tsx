@@ -1,7 +1,7 @@
 // src/app/checkout/[productId]/page.tsx
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import posthog from 'posthog-js';
 
@@ -35,11 +35,13 @@ export default function CheckoutPage() {
   const [shippingAddress, setShippingAddress] = useState('');
   const [coordinates, setCoordinates] = useState<{ latitude: number, longitude: number } | null>(null);
   const [shippingCost, setShippingCost] = useState(0);
+  const [shippingDistanceKm, setShippingDistanceKm] = useState<number | null>(null);
   const [isCalculatingShipping, setIsCalculatingShipping] = useState(false);
   const [shippingError, setShippingError] = useState<string | null>(null);
 
-  // Bandera para rastrear completitud y evitar falso abandono
+  // Banderas para evitar falsos positivos o disparos duplicados de abandono
   const hasCompletedCheckout = useRef(false);
+  const hasTrackedAbandonment = useRef(false);
 
   useEffect(() => {
     if (!genericId) return;
@@ -83,7 +85,6 @@ export default function CheckoutPage() {
 
         if (!currentData) throw new Error('No se pudo cargar la información de pago. Verifica el enlace.');
 
-        // DISPARO POSTHOG: Inicio de Checkout
         posthog.capture('checkout_started', {
             product_id: currentData.id,
             product_type: currentData.type,
@@ -99,17 +100,44 @@ export default function CheckoutPage() {
     fetchCheckoutData();
   }, [genericId]);
 
-  // DISPARO POSTHOG: Abandono de Checkout (si desmonta y no completó)
+  // Función centralizada de telemetría de abandono y sensibilidad logística (Task 56.3)
+  const triggerAbandonmentTelemetry = useCallback(() => {
+      if (!checkoutData || hasCompletedCheckout.current || hasTrackedAbandonment.current) {
+          return;
+      }
+      hasTrackedAbandonment.current = true;
+
+      const hasCalculatedShipping = deliveryType === 'SHIPPING' && shippingCost > 0;
+      const subtotal = checkoutData.price;
+      const logisticStressRatio = hasCalculatedShipping && subtotal > 0
+          ? Number(((shippingCost / subtotal) * 100).toFixed(2))
+          : 0;
+
+      posthog.capture('checkout_abandoned', {
+          product_id: checkoutData.id,
+          stage_reached: hasCalculatedShipping ? 'shipping_calculated' : 'initial',
+          ...(hasCalculatedShipping ? { logistic_stress_ratio: logisticStressRatio } : {})
+      });
+
+      if (hasCalculatedShipping) {
+          posthog.capture('logistic_abandonment', {
+              product_id: checkoutData.id,
+              shipping_cost: shippingCost,
+              subtotal: subtotal,
+              distance_km: shippingDistanceKm,
+              logistic_stress_ratio: logisticStressRatio
+          });
+      }
+  }, [checkoutData, deliveryType, shippingCost, shippingDistanceKm]);
+
+  // Captura abandono por cierre de pestaña o navegación interna en Next.js
   useEffect(() => {
+      window.addEventListener('beforeunload', triggerAbandonmentTelemetry);
       return () => {
-          if (checkoutData && !hasCompletedCheckout.current) {
-              posthog.capture('checkout_abandoned', {
-                  product_id: checkoutData.id,
-                  stage_reached: deliveryType === 'SHIPPING' && shippingCost > 0 ? 'shipping_calculated' : 'initial'
-              });
-          }
+          window.removeEventListener('beforeunload', triggerAbandonmentTelemetry);
+          triggerAbandonmentTelemetry();
       };
-  }, [checkoutData, deliveryType, shippingCost]);
+  }, [triggerAbandonmentTelemetry]);
 
   const handleGetLocation = () => {
       if (!navigator.geolocation) {
@@ -148,8 +176,8 @@ export default function CheckoutPage() {
           
           if (!res.ok) throw new Error(data.error || 'Error al cotizar el envío.');
           setShippingCost(data.totalShippingCost);
+          setShippingDistanceKm(data.distanceKm ?? null);
 
-          // DISPARO POSTHOG: Cálculo de envío exitoso
           posthog.capture('shipping_calculated', {
               distance_km: data.distanceKm,
               shipping_cost: data.totalShippingCost,
@@ -160,6 +188,7 @@ export default function CheckoutPage() {
       } catch (err: any) {
           setShippingError(err.message);
           setShippingCost(0);
+          setShippingDistanceKm(null);
       } finally {
           setIsCalculatingShipping(false);
       }
@@ -167,7 +196,6 @@ export default function CheckoutPage() {
 
   const handleGatewayChange = (newGateway: 'MERCADO_PAGO' | 'BIND') => {
       setGateway(newGateway);
-      // DISPARO POSTHOG: Selección de método de pago
       posthog.capture('payment_method_selected', { method: newGateway });
   };
 
@@ -212,10 +240,8 @@ export default function CheckoutPage() {
 
           if (!res.ok) throw new Error(data.error || 'Error al iniciar el pago.');
 
-          // Marcamos como completado para evitar el evento abandonado
           hasCompletedCheckout.current = true;
           
-          // DISPARO POSTHOG: Checkout completado
           posthog.capture('checkout_completed', {
               product_id: checkoutData?.id,
               total_amount: calculateTotal(checkoutData!.price, gateway),

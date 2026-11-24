@@ -4,7 +4,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import posthog from 'posthog-js'; // Añadido para PostHog
+import posthog from 'posthog-js';
 
 // --- TIPOS ---
 type StoreOwner = {
@@ -70,6 +70,8 @@ interface ProductDetailClientProps {
   productId: string;
 }
 
+const SCROLL_THRESHOLDS = [50, 75, 100] as const;
+
 const getUserIdFromToken = () => {
     if (typeof window === 'undefined') return null;
     const token = localStorage.getItem('token');
@@ -112,11 +114,11 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   const [replyContent, setReplyContent] = useState('');
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
 
-  // --- Dwell Time Tracking (Task 55.3) ---
-  const startTime = useRef(Date.now());
+  // --- Dwell Time & Scroll Depth Tracking (Tasks 55.3 & 56.2) ---
   const activeSeconds = useRef(0);
   const lastActiveTimestamp = useRef(Date.now());
   const hasTrackedView = useRef(false);
+  const reachedScrollThresholds = useRef<Set<number>>(new Set());
 
   // --- Client Side Sync ---
   useEffect(() => {
@@ -142,7 +144,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           setSelectedImage(data.images[0]);
         }
 
-        // DISPARO POSTHOG: Vista de producto (solo si no se trackeó antes)
         if (!hasTrackedView.current) {
           posthog.capture('product_viewed', {
             product_id: data.id,
@@ -164,7 +165,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     if (!initialProduct && productId) {
       fetchAndSetProduct();
     } else if (initialProduct && !hasTrackedView.current) {
-       // Disparo inicial si el producto viene por props
        posthog.capture('product_viewed', {
         product_id: initialProduct.id,
         category: initialProduct.category?.name || initialProduct.suggestedCategory,
@@ -176,15 +176,13 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     }
   }, [productId, initialProduct]);
 
-  // --- Dwell Time Tracking Logic ---
+  // --- Dwell Time Tracking Logic (Task 55.3) ---
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        // Pausar contador si la pestaña pierde foco
         const timeSpent = Math.floor((Date.now() - lastActiveTimestamp.current) / 1000);
         activeSeconds.current += timeSpent;
       } else {
-        // Reanudar contador
         lastActiveTimestamp.current = Date.now();
       }
     };
@@ -194,17 +192,43 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       
-      // Enviar evento de permanencia al desmontar
       const finalTimeSpent = Math.floor((Date.now() - lastActiveTimestamp.current) / 1000);
       activeSeconds.current += finalTimeSpent;
 
-      if (activeSeconds.current >= 3) { // Solo trackeamos si miró más de 3 segundos
+      if (activeSeconds.current >= 3) {
           posthog.capture('product_dwell_time', {
               product_id: productId,
               seconds_active: activeSeconds.current
           });
       }
     };
+  }, [productId]);
+
+  // --- Scroll Depth Tracker Pasivo en Producto (Task 56.2) ---
+  useEffect(() => {
+    reachedScrollThresholds.current.clear();
+
+    const handleScroll = () => {
+      const scrollTop = window.scrollY;
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      if (docHeight <= 0) return;
+
+      const scrollPercent = Math.round((scrollTop / docHeight) * 100);
+
+      for (const threshold of SCROLL_THRESHOLDS) {
+        if (scrollPercent >= threshold && !reachedScrollThresholds.current.has(threshold)) {
+          reachedScrollThresholds.current.add(threshold);
+          posthog.capture('scroll_depth_reached', {
+            page_type: 'product_detail',
+            product_id: productId,
+            depth_percentage: threshold,
+          });
+        }
+      }
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
   }, [productId]);
 
   // --- FUNCIONES DE NAVEGACIÓN DE IMÁGENES ---
