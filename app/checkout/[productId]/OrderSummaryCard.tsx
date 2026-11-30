@@ -1,0 +1,113 @@
+// app/checkout/[productId]/OrderSummaryCard.tsx
+"use client";
+
+import { CheckoutData, DeliveryType, PaymentGateway, formatARS } from './types';
+
+interface OrderSummaryCardProps {
+  checkoutData: CheckoutData;
+  deliveryType: DeliveryType;
+  gateway: PaymentGateway;
+  shippingCost: number;
+  subtotalProducts: number;
+  fideicomisoFee: number;
+  mercadoPagoFee: number;
+  totalToPay: number;
+  isProcessing: boolean;
+  onConfirmOrder: () => void;
+}
+
+export default function OrderSummaryCard({
+  checkoutData,
+  deliveryType,
+  gateway,
+  shippingCost,
+  subtotalProducts,
+  fideicomisoFee,
+  mercadoPagoFee,
+  totalToPay,
+  isProcessing,
+  onConfirmOrder,
+}: OrderSummaryCardProps) {
+  return (
+    <div className="lg:col-span-5">
+      <div className="bg-white rounded-2xl p-4 md:p-5 border border-slate-200 shadow-sm sticky top-20">
+        <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2.5 mb-4">
+          Resumen de la Orden
+        </h2>
+
+        <div className="flex gap-3 mb-4 items-center">
+          <div className="w-14 h-14 bg-slate-100 border border-slate-200 rounded-xl overflow-hidden shrink-0 flex items-center justify-center">
+            {checkoutData.image ? (
+              <img
+                src={checkoutData.image}
+                alt={checkoutData.title}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <span className="text-xl">🤝</span>
+            )}
+          </div>
+          <div className="flex flex-col justify-center min-w-0">
+            <h3 className="font-bold text-slate-900 text-sm line-clamp-2 leading-snug">
+              {checkoutData.title}
+            </h3>
+            {checkoutData.type === 'PRODUCT' ? (
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                Vendido por{' '}
+                <span className="font-semibold text-slate-700">{checkoutData.sellerName}</span>
+              </p>
+            ) : (
+              <span className="mt-1 px-2 py-0.5 bg-purple-100 text-purple-700 text-[10px] rounded uppercase font-bold inline-block w-fit">
+                Mercado Inverso
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Desglose Financiero Exacto */}
+        <div className="space-y-2.5 mb-4 text-xs sm:text-sm border-t border-slate-100 pt-3.5">
+          <div className="flex justify-between text-slate-700">
+            <span>Subtotal (Producto)</span>
+            <span className="font-semibold">${formatARS(subtotalProducts)}</span>
+          </div>
+
+          {deliveryType === 'SHIPPING' && (
+            <div className="flex justify-between text-[#1a237e] font-semibold">
+              <span>Envío Neo Mandados</span>
+              <span>+ ${formatARS(shippingCost)}</span>
+            </div>
+          )}
+
+          <div className="flex justify-between text-slate-600">
+            <span>Cargo de Fideicomiso (5%)</span>
+            <span className="font-semibold">+ ${formatARS(fideicomisoFee)}</span>
+          </div>
+
+          {gateway === 'MERCADO_PAGO' && (
+            <div className="flex justify-between text-[#d50000] border-t border-slate-100 pt-2.5">
+              <span>Cargos Mercado Pago</span>
+              <span className="font-semibold">+ ${formatARS(mercadoPagoFee)}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="border-t border-slate-200 pt-3.5 mb-5 flex items-baseline justify-between">
+          <span className="text-slate-500 font-bold uppercase tracking-wider text-xs">
+            Total a Pagar
+          </span>
+          <span className="text-3xl font-black text-[#1a237e] tracking-tight">
+            ${formatARS(totalToPay)}
+          </span>
+        </div>
+
+        <button
+          onClick={onConfirmOrder}
+          disabled={isProcessing || (deliveryType === 'SHIPPING' && shippingCost === 0)}
+          className="w-full bg-[#1a237e] hover:bg-[#121858] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-black py-3 rounded-xl text-base shadow-md shadow-[#1a237e]/20 disabled:shadow-none transition-all active:scale-[0.98]"
+        >
+          {isProcessing ? 'Procesando...' : 'Confirmar y Pagar'}
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -15,6 +15,7 @@
     "next": "^16.4.0",
     "nextjs-toploader": "^3.9.17",
     "posthog-js": "^1.444.4",
+    "qrcode.react": "^4.2.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "tesseract.js": "^7.0.0"
