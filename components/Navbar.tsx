@@ -2,17 +2,28 @@
 "use client";
 
 import Link from 'next/link';
-import { useState, useEffect, useRef } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { usePathname } from 'next/navigation';
 import MandatoryReviewModal from './MandatoryReviewModal';
+import {
+  API_BASE,
+  authFetch,
+  getAccessToken,
+  getStoredUser,
+  logoutSession,
+} from '../lib/authSession';
 
 export default function Navbar() {
-  const router = useRouter();
   const pathname = usePathname();
 
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isChecking, setIsChecking] = useState(true);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState<boolean>(true);
+  const [isResendingEmail, setIsResendingEmail] = useState(false);
+  const [emailBannerNotice, setEmailBannerNotice] = useState<string | null>(null);
+
   const [hasNotifications, setHasNotifications] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isPublishMenuOpen, setIsPublishMenuOpen] = useState(false);
@@ -21,82 +32,124 @@ export default function Navbar() {
   const menuRef = useRef<HTMLDivElement>(null);
   const publishMenuRef = useRef<HTMLDivElement>(null);
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
+  const handleLogout = async () => {
     setIsLoggedIn(false);
     setMandatoryReview(null);
     setCurrentUserId(null);
     setHasNotifications(false);
-
-    if (pathname !== '/login') {
-      router.push('/login');
-      router.refresh();
-    }
+    await logoutSession(true);
   };
 
-  const checkGlobalStatus = async () => {
+  const checkGlobalStatus = useCallback(async () => {
     try {
-      const token = localStorage.getItem('token');
+      const token = getAccessToken();
 
       if (!token) {
+        setIsLoggedIn(false);
+        setMandatoryReview(null);
+        setCurrentUserId(null);
+        setIsEmailVerified(true);
+        return;
+      }
+
+      const storedUser = getStoredUser();
+      if (storedUser) {
+        setCurrentUserId(storedUser.id);
+        setUserEmail(storedUser.email);
+        if (typeof storedUser.isEmailVerified === 'boolean') {
+          setIsEmailVerified(storedUser.isEmailVerified);
+        }
+      } else {
+        const parts = token.split('.');
+        if (parts.length === 3) {
+          const payload = JSON.parse(atob(parts[1]));
+          setCurrentUserId(payload.userId);
+          setUserEmail(payload.email || null);
+          if (typeof payload.isEmailVerified === 'boolean') {
+            setIsEmailVerified(payload.isEmailVerified);
+          }
+        }
+      }
+
+      const resDashboard = await authFetch(
+        `${API_BASE}/user/dashboard`,
+        {},
+        { redirectOnAuthFailure: pathname !== '/login' && pathname !== '/register' }
+      );
+
+      if (resDashboard.status === 401) {
         setIsLoggedIn(false);
         setMandatoryReview(null);
         setCurrentUserId(null);
         return;
       }
 
-      const parts = token.split('.');
-      if (parts.length === 3) {
-        const payload = JSON.parse(atob(parts[1]));
-        setCurrentUserId(payload.userId);
-      }
-
-      const resDashboard = await fetch('https://mosstall-desa-production.up.railway.app/api/dashboard', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-
-      if (resDashboard.status === 401 || resDashboard.status === 403) {
-        handleLogout();
-        return;
-      }
-
       setIsLoggedIn(true);
+
+      // Actualizar estado más reciente de token tras posible renovación silenciosa
+      const latestToken = getAccessToken();
+      if (latestToken) {
+        const parts = latestToken.split('.');
+        if (parts.length === 3) {
+          const payload = JSON.parse(atob(parts[1]));
+          if (typeof payload.isEmailVerified === 'boolean') {
+            setIsEmailVerified(payload.isEmailVerified);
+          }
+        }
+      }
 
       if (resDashboard.ok) {
         let totalPending = 0;
         const data = await resDashboard.json();
 
-        totalPending += (data.pendingQuestions?.length || 0) + (data.answersReceived?.length || 0);
+        const pendingQuestions = data.notifications?.pendingQuestions || [];
+        const answersReceived = data.notifications?.answersReceived || [];
+        const pendingReviews = data.notifications?.pendingReviews || [];
 
-        if (data.pendingReviews && data.pendingReviews.length > 0) {
-          setMandatoryReview(data.pendingReviews[0]);
+        totalPending += pendingQuestions.length + answersReceived.length;
+
+        if (pendingReviews.length > 0) {
+          setMandatoryReview(pendingReviews[0]);
         } else {
           setMandatoryReview(null);
         }
 
-        const resChats = await fetch('https://mosstall-desa-production.up.railway.app/api/chats', {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const resChats = await authFetch(
+          `${API_BASE}/chat/inbox`,
+          {},
+          { redirectOnAuthFailure: false }
+        );
 
         if (resChats.ok) {
           const chats = await resChats.json();
-          const unreadMessages = chats.reduce((acc: number, chat: any) => acc + (chat._count?.messages || 0), 0);
+          const unreadMessages = chats.reduce(
+            (acc: number, chat: any) => acc + (chat._count?.messages || 0),
+            0
+          );
           totalPending += unreadMessages;
         }
         setHasNotifications(totalPending > 0);
       }
     } catch (e) {
-      console.error("Error crítico de sesión", e);
+      console.error('Error verificando estado de sesión:', e);
     } finally {
       setIsChecking(false);
     }
-  };
+  }, [pathname]);
 
   useEffect(() => {
-    checkGlobalStatus();
+    void checkGlobalStatus();
     setIsMenuOpen(false);
     setIsPublishMenuOpen(false);
-  }, [pathname]);
+  }, [pathname, checkGlobalStatus]);
+
+  useEffect(() => {
+    const onAuthChanged = () => {
+      void checkGlobalStatus();
+    };
+    window.addEventListener('mv-auth-changed', onAuthChanged);
+    return () => window.removeEventListener('mv-auth-changed', onAuthChanged);
+  }, [checkGlobalStatus]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -107,9 +160,32 @@ export default function Navbar() {
         setIsPublishMenuOpen(false);
       }
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  const handleResendVerification = async () => {
+    setIsResendingEmail(true);
+    setEmailBannerNotice(null);
+    try {
+      const res = await authFetch(`${API_BASE}/auth/resend-verification`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (res.ok) {
+        if (data.alreadyVerified) {
+          setIsEmailVerified(true);
+        }
+        setEmailBannerNotice(data.message || 'Correo de confirmación reenviado.');
+      } else {
+        setEmailBannerNotice(data.error || 'No se pudo reenviar el correo.');
+      }
+    } catch {
+      setEmailBannerNotice('Error de conexión al reenviar el correo.');
+    } finally {
+      setIsResendingEmail(false);
+    }
+  };
 
   return (
     <>
@@ -118,8 +194,10 @@ export default function Navbar() {
       <nav className="w-full bg-white shadow-sm border-b border-slate-200/80 sticky top-0 z-[999]">
         <div className="container mx-auto px-4 sm:px-6 max-w-7xl">
           <div className="flex justify-between items-center h-14">
-
-            <Link href="/" className="flex items-center gap-2.5 hover:opacity-85 transition-opacity shrink-0">
+            <Link
+              href="/"
+              className="flex items-center gap-2.5 hover:opacity-85 transition-opacity shrink-0"
+            >
               <img
                 src="/iso-color.png"
                 alt="Mission Vende Isotipo"
@@ -137,7 +215,6 @@ export default function Navbar() {
                 <>
                   {isLoggedIn ? (
                     <div className="flex items-center gap-3">
-                      {/* Menú Desplegable de Publicación */}
                       <div className="relative hidden sm:block" ref={publishMenuRef}>
                         <button
                           onClick={() => setIsPublishMenuOpen(!isPublishMenuOpen)}
@@ -164,7 +241,6 @@ export default function Navbar() {
                         )}
                       </div>
 
-                      {/* Menú de Usuario */}
                       <div className="relative" ref={menuRef}>
                         <button
                           onClick={() => setIsMenuOpen(!isMenuOpen)}
@@ -173,7 +249,7 @@ export default function Navbar() {
                           <div className="relative h-9 w-9 rounded-full bg-slate-100 border border-slate-200 group-hover:border-[#1a237e]/40 transition-colors flex items-center justify-center overflow-hidden">
                             <span className="text-base">👤</span>
                             {hasNotifications && (
-                              <span className="absolute top-0 right-0 block h-2.5 w-2.5 rounded-full bg-[#d50000] ring-2 ring-white animate-pulse"></span>
+                              <span className="absolute top-0 right-0 block h-2.5 w-2.5 rounded-full bg-[#d50000] ring-2 ring-white animate-pulse" />
                             )}
                           </div>
                         </button>
@@ -222,7 +298,7 @@ export default function Navbar() {
 
                             <div className="border-t border-slate-100 py-1 mt-1">
                               <button
-                                onClick={handleLogout}
+                                onClick={() => void handleLogout()}
                                 className="w-full text-left px-4 py-2 text-sm font-medium text-[#d50000] hover:bg-red-50 transition-colors"
                               >
                                 🚪 Cerrar Sesión
@@ -251,9 +327,31 @@ export default function Navbar() {
                 </>
               )}
             </div>
-
           </div>
         </div>
+
+        {/* Banner discreto de verificación de correo (Task 61A.3) */}
+        {isLoggedIn && !isEmailVerified && (
+          <div className="bg-amber-50 border-t border-amber-200 px-4 py-2 text-xs text-amber-900">
+            <div className="container mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2">
+              <p className="font-medium text-center sm:text-left">
+                📩 Confirmá tu correo{userEmail ? ` (${userEmail})` : ''} para habilitar
+                publicaciones y cobros protegidos.
+                {emailBannerNotice && (
+                  <span className="ml-2 font-bold text-emerald-800">{emailBannerNotice}</span>
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleResendVerification()}
+                disabled={isResendingEmail}
+                className="shrink-0 bg-amber-900 hover:bg-amber-950 disabled:opacity-50 text-white font-bold px-3 py-1 rounded-lg transition-colors"
+              >
+                {isResendingEmail ? 'Enviando...' : 'Reenviar correo de confirmación'}
+              </button>
+            </div>
+          </div>
+        )}
       </nav>
     </>
   );
