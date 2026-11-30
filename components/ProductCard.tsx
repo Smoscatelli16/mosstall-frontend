@@ -2,6 +2,13 @@
 import Link from 'next/link';
 
 type ProductCreator = { name: string | null };
+type ProductStore = {
+  id: string;
+  name: string;
+  logoUrl?: string | null;
+  type?: string;
+  ownerId?: string;
+};
 type ListingType = 'PRODUCTO' | 'SERVICIO' | 'INFOPRODUCTO';
 
 type Product = {
@@ -10,7 +17,8 @@ type Product = {
   description: string;
   price: number;
   createdAt: string;
-  creator: ProductCreator;
+  store?: ProductStore | null;
+  creator?: ProductCreator | null;
   type: ListingType;
   status: string;
   images: string[];
@@ -24,72 +32,75 @@ type Product = {
 export default function ProductCard({ product }: { product: Product }) {
   const showPrice = product.price > 0;
   const isService = product.type === 'SERVICIO';
-  
+
   let priceDisplay;
   if (showPrice) {
     priceDisplay = `$${product.price.toLocaleString('es-AR')}`;
   } else if (isService) {
     priceDisplay = "A Cotizar";
   } else {
-    priceDisplay = "GRATIS"; 
+    priceDisplay = "GRATIS";
   }
 
   const typeIcon = product.type === 'SERVICIO' ? '🛠️' : product.type === 'INFOPRODUCTO' ? '📂' : '📦';
   const hasVehicleSpecs = product.brand || product.model || product.year;
   const mainImage = product.images && product.images.length > 0 ? product.images[0] : null;
+  const sellerDisplayName = product.store?.name || product.creator?.name || 'Tienda Oficial';
 
   return (
-    <Link 
+    <Link
       href={`/product/${product.id}`}
-      className="block rounded-2xl bg-white shadow-md overflow-hidden border-2 border-transparent hover:border-[#1a237e] transition-all duration-300 hover:shadow-2xl hover:-translate-y-2 active:scale-[0.98] active:opacity-90 flex flex-col h-full group cursor-pointer"
+      className="block rounded-2xl bg-white shadow-sm overflow-hidden border border-slate-200 hover:border-[#1a237e] transition-all duration-300 hover:shadow-xl hover:-translate-y-1 active:scale-[0.98] active:opacity-90 flex flex-col h-full group cursor-pointer"
     >
       {/* Contenedor de Imagen */}
-      <div className="h-60 bg-gray-50 flex items-center justify-center relative shrink-0 overflow-hidden">
+      <div className="h-52 bg-slate-50 flex items-center justify-center relative shrink-0 overflow-hidden">
         {mainImage ? (
-            <img 
-                src={mainImage} 
-                alt={product.title} 
-                className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-            />
+          <img
+            src={mainImage}
+            alt={product.title}
+            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+          />
         ) : (
-            <span className="text-5xl filter grayscale opacity-20 text-black">{typeIcon}</span>
+          <span className="text-4xl filter grayscale opacity-20 text-black">{typeIcon}</span>
         )}
-        
+
         {/* Etiqueta NUEVO en Rojo Corporativo */}
         {product.condition === 'NUEVO' && (
-            <span className="absolute top-3 left-3 px-3 py-1 text-[11px] font-black uppercase tracking-widest text-white rounded-lg shadow-md bg-[#d50000] z-10">
-                NUEVO
-            </span>
+          <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-white rounded-md shadow-sm bg-[#d50000] z-10">
+            NUEVO
+          </span>
         )}
       </div>
-      
+
       {/* Información del Producto */}
-      <div className="p-5 flex flex-col grow">
-        <div className="mb-2">
-            {/* Precio en Azul Profundo Corporativo */}
-            <span className={`text-3xl font-black tracking-tight ${showPrice ? 'text-[#1a237e]' : 'text-gray-900'}`}>
-                {priceDisplay}
-            </span>
+      <div className="p-4 flex flex-col grow">
+        <div className="mb-1.5">
+          <span className={`text-2xl font-black tracking-tight ${showPrice ? 'text-[#1a237e]' : 'text-slate-900'}`}>
+            {priceDisplay}
+          </span>
         </div>
 
-        {/* Título en Negro Puro */}
-        <h3 className="text-sm font-bold text-black mb-1 leading-snug line-clamp-2 group-hover:text-[#d50000] transition-colors" title={product.title}>
-            {product.title}
+        <h3
+          className="text-sm font-bold text-slate-900 mb-1 leading-snug line-clamp-2 group-hover:text-[#d50000] transition-colors"
+          title={product.title}
+        >
+          {product.title}
         </h3>
 
-        {/* Especificaciones */}
         {hasVehicleSpecs && (
-            <div className="flex flex-wrap gap-2 text-xs font-semibold text-gray-500 mt-2 bg-gray-100 px-2 py-1 rounded-md w-fit">
-                {product.year && <span>{product.year}</span>}
-                {product.mileage !== null && product.mileage !== undefined && <span>• {product.mileage.toLocaleString('es-AR')} km</span>}
-            </div>
+          <div className="flex flex-wrap gap-2 text-xs font-semibold text-slate-500 mt-1.5 bg-slate-100 px-2 py-0.5 rounded-md w-fit">
+            {product.year && <span>{product.year}</span>}
+            {product.mileage !== null && product.mileage !== undefined && (
+              <span>• {product.mileage.toLocaleString('es-AR')} km</span>
+            )}
+          </div>
         )}
-        
-        {/* Footer de la Tarjeta Limpio y Priorizando Espacios */}
-        <div className="mt-auto pt-5 border-t border-gray-100 flex items-center justify-between">
-            <span className="text-xs text-gray-500 font-semibold truncate w-full text-left">
-              Vendedor: <span className="text-black">{product.creator?.name || 'Anónimo'}</span>
-            </span>
+
+        {/* Footer con Nombre Real de la Tienda */}
+        <div className="mt-auto pt-3 border-t border-slate-100 flex items-center justify-between">
+          <span className="text-xs text-slate-500 font-semibold truncate w-full text-left">
+            Vendedor: <span className="text-slate-900 font-bold">{sellerDisplayName}</span>
+          </span>
         </div>
       </div>
     </Link>

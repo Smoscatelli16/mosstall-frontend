@@ -24,6 +24,7 @@ export default function RegisterPage() {
 
   const [step, setStep] = useState<1 | 2>(1);
   const [isLoading, setIsLoading] = useState(false);
+  const [isResendingOtp, setIsResendingOtp] = useState(false);
   const [message, setMessage] = useState('');
   const [isSuccess, setIsSuccess] = useState(false); 
 
@@ -144,6 +145,44 @@ export default function RegisterPage() {
       setMessage('Error: No se pudo conectar con el servidor.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  // Reenvío de código OTP desde el Paso 2 sin perder datos del formulario
+  const handleResendOtp = async () => {
+    setMessage('');
+    setIsSuccess(false);
+    setIsResendingOtp(true);
+
+    try {
+      const response = await fetch('https://mosstall-desa-production.up.railway.app/api/auth/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: `+54${phone}` }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        if (data.devOtp) {
+          setSimulatedOtpCode(data.devOtp);
+          setOtp(data.devOtp);
+        } else {
+          setSimulatedOtpCode(null);
+          setOtp('');
+        }
+        setIsSuccess(true);
+        setMessage('Nuevo código generado correctamente.');
+      } else {
+        setIsSuccess(false);
+        setMessage(`Error: ${data.error}`);
+      }
+    } catch (error) {
+      console.error('Error reenviando OTP:', error);
+      setIsSuccess(false);
+      setMessage('Error: No se pudo conectar con el servidor.');
+    } finally {
+      setIsResendingOtp(false);
     }
   };
 
@@ -317,7 +356,7 @@ export default function RegisterPage() {
                 </div>
               </div>
 
-              {/* RESTAURADO: Checkbox explícito de Términos y Condiciones */}
+              {/* Checkbox explícito de Términos y Condiciones */}
               <div className="flex items-start gap-3 mt-4 mb-2">
                   <input 
                       type="checkbox" 
@@ -383,10 +422,17 @@ export default function RegisterPage() {
                     <input type="text" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} disabled={isLoading} className="w-full rounded-xl border-2 border-gray-200 bg-slate-50 p-4 text-gray-900 text-3xl text-center font-black tracking-[0.5em] focus:border-[#1a237e] focus:ring-4 focus:ring-[#1a237e]/20 outline-none transition-all" placeholder="000000" required />
                 </div>
 
-                {/* El checkbox se eliminó de aquí porque ya se obligó en el Paso 1 */}
-
                 <button type="submit" disabled={isLoading || otp.length !== 6} className={`w-full rounded-xl px-5 py-4 text-center font-black text-white text-lg transition-all transform mt-2 ${isLoading || otp.length !== 6 ? 'bg-gray-400 cursor-not-allowed' : 'bg-[#1a237e] hover:bg-[#121858] hover:-translate-y-0.5 shadow-lg'}`}>
                     {isLoading ? 'Verificando y Creando...' : 'Confirmar Registro ✅'}
+                </button>
+
+                <button
+                    type="button"
+                    onClick={handleResendOtp}
+                    disabled={isLoading || isResendingOtp}
+                    className="w-full text-center text-sm font-bold text-[#1a237e] hover:underline disabled:opacity-50"
+                >
+                    {isResendingOtp ? 'Generando nuevo código...' : '¿Expiró o no llegó? Solicitar nuevo código 🔄'}
                 </button>
             </form>
         )}
