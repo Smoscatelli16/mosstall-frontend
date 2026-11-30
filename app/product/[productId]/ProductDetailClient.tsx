@@ -92,7 +92,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   const executePurchase = () => {
     setPendingAction(null);
     setIsRedirecting(true);
-    setPurchaseMessage('Redirigiendo al checkout seguro...');
+    setPurchaseMessage('Confirmando compra...');
     router.push(`/checkout/${productId}`);
   };
 
@@ -294,7 +294,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                         disabled={isPurchasing || isRedirecting}
                         className="w-full bg-[#1a237e] hover:bg-[#121858] text-white font-black py-3 rounded-xl text-base shadow-md shadow-[#1a237e]/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-wait"
                       >
-                        {isRedirecting ? 'Redirigiendo al checkout...' : 'Comprar Ahora'}
+                        {isRedirecting ? 'Confirmando...' : 'Comprar Ahora'}
                       </button>
                     ) : (
                       <button
@@ -344,9 +344,9 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
         {/* Modales de Compra / Servicio */}
         <ConfirmActionModal
           isOpen={pendingAction === 'PURCHASE'}
-          title="Continuar a Pago Seguro"
-          description="Te redirigiremos al checkout protegido por el Fideicomiso de Mission Vende. Todavía no se realizará ningún cobro hasta que confirmes tu medio de pago."
-          confirmLabel="Ir al Checkout Seguro"
+          title="Confirmar compra"
+          description="Tu operación queda protegida por el Fideicomiso de Mission Vende y el cobro se realiza recién al confirmar el medio de pago."
+          confirmLabel="Confirmar"
           cancelLabel="Cancelar"
           summary={{
             title: product.title,
