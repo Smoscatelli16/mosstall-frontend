@@ -1,18 +1,40 @@
-// src/app/profile/edit/page.tsx
+// app/profile/edit/page.tsx
 "use client";
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Script from 'next/script';
+import {
+  API_BASE,
+  authFetch,
+  getAccessToken,
+  saveSession,
+} from '../../../lib/authSession';
+import { uploadImageAsset } from '../../../lib/imageUpload';
+
+interface BankAccount {
+  id: string;
+  label: string;
+  bankOrWallet: string | null;
+  cbuOrCvu: string | null;
+  alias: string | null;
+  holderName: string;
+  cuitOrDni: string | null;
+  isDefault: boolean;
+}
 
 export default function EditProfilePage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [savingBanking, setSavingBanking] = useState(false);
-  const [bankingMessage, setBankingMessage] = useState('');
 
-  // Estados del Formulario Perfil
+  // Foto de perfil (Task 61B.2)
+  const [userName, setUserName] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarMsg, setAvatarMsg] = useState('');
+
+  // Perfil Profesional
   const [profession, setProfession] = useState('');
   const [biography, setBiography] = useState('');
   const [experienceYears, setExperienceYears] = useState('');
@@ -20,27 +42,43 @@ export default function EditProfilePage() {
   const [portfolioImages, setPortfolioImages] = useState<string[]>([]);
   const [certifications, setCertifications] = useState<string[]>([]);
 
-  // Estados del Formulario Bancario (Brief #018)
-  const [cbu, setCbu] = useState('');
-  const [cvu, setCvu] = useState('');
-  const [alias, setAlias] = useState('');
+  // Billetera de Cuentas de Cobro Guardadas (Task 61B.3)
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null);
+  const [bankingMessage, setBankingMessage] = useState('');
 
-  // 1. Cargar datos existentes (Perfil + Banco)
+  const [acctLabel, setAcctLabel] = useState('');
+  const [acctBankOrWallet, setAcctBankOrWallet] = useState('');
+  const [acctCbuOrCvu, setAcctCbuOrCvu] = useState('');
+  const [acctAlias, setAcctAlias] = useState('');
+  const [acctHolderName, setAcctHolderName] = useState('');
+  const [acctCuitOrDni, setAcctCuitOrDni] = useState('');
+  const [acctIsDefault, setAcctIsDefault] = useState(false);
+
   useEffect(() => {
-    const fetchProfileAndBanking = async () => {
-      const token = localStorage.getItem('token');
+    const fetchAll = async () => {
+      const token = getAccessToken();
       if (!token) {
         router.push('/login');
         return;
       }
 
       try {
-        // Ejecutamos ambas llamadas en paralelo para optimizar tiempos
-        const [profileRes, bankingRes] = await Promise.all([
-            fetch('https://mosstall-desa-production.up.railway.app/api/user/profile', { headers: { 'Authorization': `Bearer ${token}` } }),
-            fetch('https://mosstall-desa-production.up.railway.app/api/user/banking', { headers: { 'Authorization': `Bearer ${token}` } })
+        const [meRes, profileRes, accountsRes] = await Promise.all([
+          authFetch(`${API_BASE}/user/me`),
+          authFetch(`${API_BASE}/user/profile`),
+          authFetch(`${API_BASE}/user/bank-accounts`),
         ]);
-        
+
+        if (meRes.ok) {
+          const me = await meRes.json();
+          setUserName(me.name || '');
+          setAvatarUrl(me.avatarUrl || null);
+          setAcctHolderName(me.name || '');
+          if (me.dni) setAcctCuitOrDni(me.dni);
+        }
+
         if (profileRes.ok) {
           const data = await profileRes.json();
           if (data) {
@@ -53,323 +91,615 @@ export default function EditProfilePage() {
           }
         }
 
-        if (bankingRes.ok) {
-          const bankingData = await bankingRes.json();
-          if (bankingData) {
-              setCbu(bankingData.cbu || '');
-              setCvu(bankingData.cvu || '');
-              setAlias(bankingData.alias || '');
-          }
+        if (accountsRes.ok) {
+          const list = await accountsRes.json();
+          setBankAccounts(Array.isArray(list) ? list : []);
         }
       } catch (error) {
-        console.error("Error cargando datos", error);
+        console.error('Error cargando datos del perfil:', error);
       } finally {
         setLoading(false);
       }
     };
 
-    fetchProfileAndBanking();
+    void fetchAll();
   }, [router]);
 
-  // 2. Manejar Carga de Imágenes
-  const handleUpload = (stateSetter: React.Dispatch<React.SetStateAction<string[]>>, folderName: string) => {
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadingAvatar(true);
+    setAvatarMsg('');
+    try {
+      const uploadedUrl = await uploadImageAsset(file, 'user-avatars');
+      const res = await authFetch(`${API_BASE}/user/avatar`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ avatarUrl: uploadedUrl }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo actualizar tu foto.');
+
+      setAvatarUrl(uploadedUrl);
+      if (data.user) {
+        saveSession({ user: data.user });
+      }
+      setAvatarMsg('¡Foto de perfil actualizada!');
+    } catch (err: any) {
+      setAvatarMsg(`Error: ${err?.message || 'No se pudo subir la imagen.'}`);
+    } finally {
+      setUploadingAvatar(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleUpload = (
+    stateSetter: React.Dispatch<React.SetStateAction<string[]>>,
+    folderName: string
+  ) => {
     // @ts-ignore
     if (!window.cloudinary) {
-        alert("El servicio de carga de imágenes no está disponible aún.");
-        return;
+      alert('El servicio de carga de imágenes no está disponible aún.');
+      return;
     }
 
     // @ts-ignore
     const widget = window.cloudinary.createUploadWidget(
       {
-        cloudName: 'dpydplv3x', 
+        cloudName: 'dpydplv3x',
         uploadPreset: 'mosstall_uploads',
         sources: ['local', 'url', 'camera'],
         multiple: true,
         folder: folderName,
       },
       (error: any, result: any) => {
-        if (!error && result && result.event === "success") {
+        if (!error && result && result.event === 'success') {
           const newUrl = result.info.secure_url;
-          stateSetter(prev => [...prev, newUrl]);
+          stateSetter((prev) => [...prev, newUrl]);
         }
       }
     );
     widget.open();
   };
 
-  const removeImage = (indexToRemove: number, stateSetter: React.Dispatch<React.SetStateAction<string[]>>) => {
-      stateSetter(prev => prev.filter((_, i) => i !== indexToRemove));
+  const removeImage = (
+    indexToRemove: number,
+    stateSetter: React.Dispatch<React.SetStateAction<string[]>>
+  ) => {
+    stateSetter((prev) => prev.filter((_, i) => i !== indexToRemove));
   };
 
-  // 3. Guardar Datos del Perfil (Existente)
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const missingFields = [];
-    if (!profession.trim()) missingFields.push("Profesión");
-    if (!biography.trim()) missingFields.push("Biografía");
-    if (!experienceYears) missingFields.push("Años de experiencia");
-    if (portfolioImages.length === 0) missingFields.push("Fotos de portafolio");
-    
+    if (!profession.trim()) missingFields.push('Profesión');
+    if (!biography.trim()) missingFields.push('Biografía');
+    if (!experienceYears) missingFields.push('Años de experiencia');
+    if (portfolioImages.length === 0) missingFields.push('Fotos de portafolio');
+
     if (missingFields.length > 0) {
-        const confirmSave = window.confirm(
-            `⚠️ Atención: Los siguientes campos están vacíos:\n\n- ${missingFields.join('\n- ')}\n\nUn perfil completo vende más. ¿Quieres guardar de todas formas?`
-        );
-        if (!confirmSave) return;
+      const confirmSave = window.confirm(
+        `⚠️ Atención: Los siguientes campos están vacíos:\n\n- ${missingFields.join('\n- ')}\n\nUn perfil completo vende más. ¿Quieres guardar de todas formas?`
+      );
+      if (!confirmSave) return;
     }
 
     setSaving(true);
-    const token = localStorage.getItem('token');
-
     try {
-      const res = await fetch('https://mosstall-desa-production.up.railway.app/api/user/profile', {
+      const res = await authFetch(`${API_BASE}/user/profile`, {
         method: 'PUT',
-        headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-            profession, biography, experienceYears, education, portfolioImages, certifications
-        })
+          profession,
+          biography,
+          experienceYears,
+          education,
+          portfolioImages,
+          certifications,
+        }),
       });
 
       if (res.ok) {
-        alert("¡Perfil actualizado con éxito!");
+        alert('¡Perfil actualizado con éxito!');
       } else {
-        alert("Error al guardar el perfil.");
+        alert('Error al guardar el perfil.');
       }
-    } catch (error) {
-      alert("Error de conexión.");
+    } catch {
+      alert('Error de conexión.');
     } finally {
       setSaving(false);
     }
   };
 
-  // 4. Guardar Datos Bancarios (Nuevo Módulo Brief #018)
-  const handleBankingSubmit = async () => {
+  const handleAddBankAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
     setBankingMessage('');
-    
-    if (!cbu && !cvu) {
-        setBankingMessage('Error: Debes ingresar al menos un CBU o CVU.');
-        return;
+
+    const cleanCbu = acctCbuOrCvu.replace(/\D/g, '');
+    const cleanAlias = acctAlias.trim();
+
+    if (!acctLabel.trim()) {
+      setBankingMessage('Error: Poné un nombre identificador (ej. Mercado Pago Principal).');
+      return;
     }
-    if (cbu && cbu.length !== 22) {
-        setBankingMessage('Error: El CBU debe tener exactamente 22 dígitos numéricos.');
-        return;
+    if (!acctHolderName.trim()) {
+      setBankingMessage('Error: Ingresá el nombre del titular de la cuenta.');
+      return;
     }
-    if (cvu && cvu.length !== 22) {
-        setBankingMessage('Error: El CVU debe tener exactamente 22 dígitos numéricos.');
-        return;
+    if (!cleanCbu && !cleanAlias) {
+      setBankingMessage('Error: Ingresá un CBU/CVU de 22 dígitos o un Alias.');
+      return;
+    }
+    if (cleanCbu && cleanCbu.length !== 22) {
+      setBankingMessage('Error: El CBU/CVU debe tener exactamente 22 dígitos numéricos.');
+      return;
     }
 
-    setSavingBanking(true);
-    const token = localStorage.getItem('token');
-
+    setSavingAccount(true);
     try {
-      const res = await fetch('https://mosstall-desa-production.up.railway.app/api/user/banking', {
-        method: 'PATCH',
-        headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ cbu, cvu, alias })
+      const res = await authFetch(`${API_BASE}/user/bank-accounts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: acctLabel.trim(),
+          bankOrWallet: acctBankOrWallet.trim() || undefined,
+          cbuOrCvu: cleanCbu || undefined,
+          alias: cleanAlias || undefined,
+          holderName: acctHolderName.trim(),
+          cuitOrDni: acctCuitOrDni.replace(/\D/g, '') || undefined,
+          isDefault: acctIsDefault,
+        }),
       });
 
       const data = await res.json();
-
-      if (res.ok) {
-        setBankingMessage("¡Datos bancarios validados y guardados!");
-      } else {
-        setBankingMessage(`Error: ${data.error || 'Verifica los datos ingresados'}`);
+      if (!res.ok) {
+        setBankingMessage(`Error: ${data.error || 'No se pudo guardar la cuenta.'}`);
+        return;
       }
-    } catch (error) {
-      setBankingMessage("Error de red al guardar datos bancarios.");
+
+      setBankAccounts((prev) => {
+        const updated = data.isDefault ? prev.map((a) => ({ ...a, isDefault: false })) : prev;
+        return [data, ...updated];
+      });
+      setAcctLabel('');
+      setAcctBankOrWallet('');
+      setAcctCbuOrCvu('');
+      setAcctAlias('');
+      setAcctIsDefault(false);
+      setBankingMessage('¡Cuenta de cobro guardada en tu billetera!');
+    } catch {
+      setBankingMessage('Error de red al guardar la cuenta de cobro.');
     } finally {
-      setSavingBanking(false);
+      setSavingAccount(false);
     }
   };
 
-  if (loading) return <div className="min-h-screen bg-slate-50 flex items-center justify-center text-[#1a237e] font-bold text-xl animate-pulse">Cargando tu perfil...</div>;
+  const handleDeleteBankAccount = async (id: string) => {
+    if (!window.confirm('¿Eliminar esta cuenta de tu billetera guardada?')) return;
+    setDeletingAccountId(id);
+    setBankingMessage('');
+    try {
+      const res = await authFetch(`${API_BASE}/user/bank-accounts/${id}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        setBankAccounts((prev) => prev.filter((a) => a.id !== id));
+        setBankingMessage('Cuenta eliminada correctamente.');
+      } else {
+        const data = await res.json();
+        setBankingMessage(`Error: ${data.error || 'No se pudo eliminar.'}`);
+      }
+    } catch {
+      setBankingMessage('Error de conexión al eliminar la cuenta.');
+    } finally {
+      setDeletingAccountId(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-[#1a237e] font-bold text-xl animate-pulse">
+        Cargando tu perfil...
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-gray-900 p-4 md:p-8 font-sans">
-      <Script 
-        src="https://upload-widget.cloudinary.com/global/all.js" 
-        onLoad={() => console.log('Cloudinary loaded')}
-      />
+      <Script src="https://upload-widget.cloudinary.com/global/all.js" />
 
       <div className="max-w-4xl mx-auto bg-white rounded-3xl border border-gray-100 p-6 md:p-12 shadow-sm space-y-12">
-        
-        {/* =========================================================================
-            SECCIÓN A: PERFIL PROFESIONAL (PÚBLICO)
-        ========================================================================= */}
-        <section>
-            <h1 className="text-3xl font-black mb-2 text-gray-900 tracking-tight">Editar Perfil Profesional</h1>
-            <p className="text-gray-500 mb-8 font-medium">Completa tu información. Lo que dejes vacío, no se mostrará públicamente.</p>
-
-            <form onSubmit={handleProfileSubmit} className="space-y-6">
-                
-                {/* IDENTIDAD */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                        <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Profesión / Título</label>
-                        <input 
-                            type="text" value={profession} onChange={(e) => setProfession(e.target.value)}
-                            placeholder="Ej: Electricista Matriculado"
-                            className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Años de Experiencia</label>
-                        <input 
-                            type="number" value={experienceYears} onChange={(e) => setExperienceYears(e.target.value)}
-                            placeholder="Ej: 5"
-                            className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
-                        />
-                    </div>
-                </div>
-
-                <div>
-                    <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Biografía (Sobre mí)</label>
-                    <textarea 
-                        value={biography} onChange={(e) => setBiography(e.target.value)}
-                        placeholder="Cuéntale a tus clientes sobre tu experiencia..."
-                        className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none h-32 resize-none transition-all"
-                    />
-                </div>
-
-                {/* EDUCACIÓN Y CREDENCIALES */}
-                <div className="pt-8 mt-8 border-t border-gray-100">
-                    <h2 className="text-xl font-black text-gray-900 mb-6">Formación y Credenciales</h2>
-                    <div className="mb-6">
-                        <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Institución / Título (Texto)</label>
-                        <input 
-                            type="text" value={education} onChange={(e) => setEducation(e.target.value)}
-                            placeholder="Ej: Técnico en Refrigeración - UTN"
-                            className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
-                        />
-                    </div>
-
-                    <label className="block text-xs font-bold text-[#1a237e] mb-3 uppercase tracking-wider">📜 Fotos de Títulos / Matrículas / Certificados</label>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-                        {certifications.map((img, idx) => (
-                            <div key={idx} className="relative group aspect-video bg-gray-100 rounded-xl overflow-hidden border border-gray-200 shadow-sm">
-                                <img src={img} alt="Certificado" className="w-full h-full object-cover" />
-                                <button type="button" onClick={() => removeImage(idx, setCertifications)} className="absolute top-2 right-2 bg-[#d50000] text-white rounded-full w-7 h-7 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity font-bold shadow-md">✕</button>
-                            </div>
-                        ))}
-                        <button type="button" onClick={() => handleUpload(setCertifications, 'mosstall_certifications')} className="flex flex-col items-center justify-center aspect-video bg-slate-50 border-2 border-dashed border-gray-300 rounded-xl hover:border-[#1a237e] hover:bg-[#1a237e]/5 transition-colors text-gray-500 cursor-pointer">
-                            <span className="text-2xl mb-1">🎓</span>
-                            <span className="text-xs font-bold text-center px-2">Subir Título</span>
-                        </button>
-                    </div>
-                </div>
-
-                {/* PORTAFOLIO */}
-                <div className="pt-8 border-t border-gray-100">
-                    <h2 className="text-xl font-black text-gray-900 mb-4">Portafolio de Trabajos</h2>
-                    <label className="block text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Fotos de trabajos realizados (Antes/Después)</label>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-                        {portfolioImages.map((img, idx) => (
-                            <div key={idx} className="relative group aspect-square bg-gray-100 rounded-xl overflow-hidden border border-gray-200 shadow-sm">
-                                <img src={img} alt="Trabajo" className="w-full h-full object-cover" />
-                                <button type="button" onClick={() => removeImage(idx, setPortfolioImages)} className="absolute top-2 right-2 bg-[#d50000] text-white rounded-full w-7 h-7 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity font-bold shadow-md">✕</button>
-                            </div>
-                        ))}
-                        <button type="button" onClick={() => handleUpload(setPortfolioImages, 'mosstall_portfolio')} className="flex flex-col items-center justify-center aspect-square bg-slate-50 border-2 border-dashed border-gray-300 rounded-xl hover:border-green-600 hover:bg-green-50 transition-colors text-gray-500 cursor-pointer">
-                            <span className="text-3xl mb-1">📷</span>
-                            <span className="text-xs font-bold">Subir Foto</span>
-                        </button>
-                    </div>
-                </div>
-
-                <div className="flex justify-end gap-3 mt-8">
-                    <button type="button" onClick={() => router.back()} className="px-6 py-3.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 font-bold transition-colors">
-                        Cancelar
-                    </button>
-                    <button type="submit" disabled={saving} className="px-8 py-3.5 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white font-black shadow-md disabled:opacity-50 transition-transform hover:-translate-y-0.5">
-                        {saving ? 'Guardando...' : 'Guardar Perfil Público'}
-                    </button>
-                </div>
-            </form>
-        </section>
-
-        {/* =========================================================================
-            SECCIÓN B: DATOS DE COBRO (PRIVADO - BRIEF #018)
-        ========================================================================= */}
-        <section className="pt-10 border-t-2 border-gray-100">
-            <h2 className="text-2xl font-black text-[#1a237e] mb-2">Datos de Cobro (Liquidación)</h2>
-            <p className="text-gray-500 text-sm mb-8 font-medium">Esta información es privada. Es donde enviaremos el dinero de tus ventas a través de la red bancaria BIND.</p>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-                <div>
-                    <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">CBU (Cuenta Bancaria)</label>
-                    <div className="relative">
-                        <input 
-                            type="text" 
-                            value={cbu}
-                            onChange={(e) => {
-                                const sanitized = e.target.value.replace(/\D/g, '');
-                                if (sanitized.length <= 22) setCbu(sanitized);
-                            }}
-                            placeholder="Ingresa los 22 dígitos"
-                            className={`w-full bg-slate-50 border ${cbu.length > 0 && cbu.length !== 22 ? 'border-[#d50000] focus:ring-[#d50000]' : 'border-gray-200 focus:ring-[#1a237e]'} rounded-xl p-4 text-gray-900 font-medium focus:ring-2 outline-none pr-16 transition-all`}
-                        />
-                        <span className={`absolute right-4 top-4 text-xs font-black tracking-widest ${cbu.length === 22 ? 'text-green-600' : 'text-gray-400'}`}>
-                            {cbu.length}/22
-                        </span>
-                    </div>
-                </div>
-
-                <div>
-                    <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">CVU (Billetera Virtual)</label>
-                    <div className="relative">
-                        <input 
-                            type="text" 
-                            value={cvu}
-                            onChange={(e) => {
-                                const sanitized = e.target.value.replace(/\D/g, '');
-                                if (sanitized.length <= 22) setCvu(sanitized);
-                            }}
-                            placeholder="Ingresa los 22 dígitos"
-                            className={`w-full bg-slate-50 border ${cvu.length > 0 && cvu.length !== 22 ? 'border-[#d50000] focus:ring-[#d50000]' : 'border-gray-200 focus:ring-[#1a237e]'} rounded-xl p-4 text-gray-900 font-medium focus:ring-2 outline-none pr-16 transition-all`}
-                        />
-                        <span className={`absolute right-4 top-4 text-xs font-black tracking-widest ${cvu.length === 22 ? 'text-green-600' : 'text-gray-400'}`}>
-                            {cvu.length}/22
-                        </span>
-                    </div>
-                </div>
-            </div>
-
-            <div className="mb-8">
-                <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Alias (Opcional)</label>
-                <input 
-                    type="text" 
-                    value={alias}
-                    onChange={(e) => setAlias(e.target.value)}
-                    placeholder="Ej: mi.nombre.mp"
-                    className="w-full md:w-1/2 bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
+        {/* SECCIÓN 0: FOTO DE PERFIL (TASK 61B.2) */}
+        <section className="flex flex-col sm:flex-row items-center gap-6 pb-8 border-b border-gray-100">
+          <div className="h-24 w-24 rounded-full bg-[#1a237e] text-white overflow-hidden border-2 border-slate-200 flex items-center justify-center shrink-0">
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={userName || 'Avatar'} className="h-full w-full object-cover" />
+            ) : (
+              <span className="text-2xl font-black">
+                {(userName || 'MV').slice(0, 2).toUpperCase()}
+              </span>
+            )}
+          </div>
+          <div className="text-center sm:text-left flex-1">
+            <h1 className="text-2xl font-black text-gray-900 tracking-tight">
+              {userName || 'Tu Perfil en Mission Vende'}
+            </h1>
+            <p className="text-sm text-gray-500 font-medium mt-1">
+              Subí una foto cuadrada (JPG, PNG o WebP). Se comprime automáticamente antes de guardarse.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-3">
+              <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white text-xs font-bold cursor-pointer transition-colors">
+                {uploadingAvatar ? 'Subiendo...' : '📷 Cambiar foto de perfil'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleAvatarFileChange}
+                  disabled={uploadingAvatar}
+                  className="hidden"
                 />
-            </div>
-            
-            <div className="flex flex-col sm:flex-row items-center gap-4 bg-gray-50 p-6 rounded-2xl border border-gray-100">
-                <button 
-                    type="button" 
-                    onClick={handleBankingSubmit}
-                    disabled={savingBanking}
-                    className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white font-black shadow-md disabled:opacity-50 transition-transform hover:-translate-y-0.5"
+              </label>
+              {avatarMsg && (
+                <span
+                  className={`text-xs font-bold ${
+                    avatarMsg.includes('Error') ? 'text-[#d50000]' : 'text-green-700'
+                  }`}
                 >
-                    {savingBanking ? 'Verificando red bancaria...' : 'Guardar Datos de Cobro'}
-                </button>
-                {bankingMessage && (
-                    <span className={`text-sm font-bold bg-white px-4 py-2 rounded-lg border ${bankingMessage.includes('Error') ? 'text-[#d50000] border-red-100' : 'text-green-700 border-green-100'}`}>
-                        {bankingMessage}
-                    </span>
-                )}
+                  {avatarMsg}
+                </span>
+              )}
             </div>
+          </div>
         </section>
 
+        {/* SECCIÓN A: PERFIL PROFESIONAL (PÚBLICO) */}
+        <section>
+          <h2 className="text-2xl font-black mb-2 text-gray-900 tracking-tight">
+            Editar Perfil Profesional
+          </h2>
+          <p className="text-gray-500 mb-8 font-medium text-sm">
+            Completa tu información. Lo que dejes vacío, no se mostrará públicamente.
+          </p>
+
+          <form onSubmit={handleProfileSubmit} className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">
+                  Profesión / Título
+                </label>
+                <input
+                  type="text"
+                  value={profession}
+                  onChange={(e) => setProfession(e.target.value)}
+                  placeholder="Ej: Electricista Matriculado"
+                  className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">
+                  Años de Experiencia
+                </label>
+                <input
+                  type="number"
+                  value={experienceYears}
+                  onChange={(e) => setExperienceYears(e.target.value)}
+                  placeholder="Ej: 5"
+                  className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">
+                Biografía (Sobre mí)
+              </label>
+              <textarea
+                value={biography}
+                onChange={(e) => setBiography(e.target.value)}
+                placeholder="Cuéntale a tus clientes sobre tu experiencia..."
+                className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none h-32 resize-none transition-all"
+              />
+            </div>
+
+            <div className="pt-8 mt-8 border-t border-gray-100">
+              <h3 className="text-xl font-black text-gray-900 mb-6">Formación y Credenciales</h3>
+              <div className="mb-6">
+                <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">
+                  Institución / Título (Texto)
+                </label>
+                <input
+                  type="text"
+                  value={education}
+                  onChange={(e) => setEducation(e.target.value)}
+                  placeholder="Ej: Técnico en Refrigeración - UTN"
+                  className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
+                />
+              </div>
+
+              <label className="block text-xs font-bold text-[#1a237e] mb-3 uppercase tracking-wider">
+                📜 Fotos de Títulos / Matrículas / Certificados
+              </label>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                {certifications.map((img, idx) => (
+                  <div
+                    key={idx}
+                    className="relative group aspect-video bg-gray-100 rounded-xl overflow-hidden border border-gray-200 shadow-sm"
+                  >
+                    <img src={img} alt="Certificado" className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => removeImage(idx, setCertifications)}
+                      className="absolute top-2 right-2 bg-[#d50000] text-white rounded-full w-7 h-7 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity font-bold shadow-md"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => handleUpload(setCertifications, 'mosstall_certifications')}
+                  className="flex flex-col items-center justify-center aspect-video bg-slate-50 border-2 border-dashed border-gray-300 rounded-xl hover:border-[#1a237e] hover:bg-[#1a237e]/5 transition-colors text-gray-500 cursor-pointer"
+                >
+                  <span className="text-2xl mb-1">🎓</span>
+                  <span className="text-xs font-bold text-center px-2">Subir Título</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-8 border-t border-gray-100">
+              <h3 className="text-xl font-black text-gray-900 mb-4">Portafolio de Trabajos</h3>
+              <label className="block text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">
+                Fotos de trabajos realizados (Antes/Después)
+              </label>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                {portfolioImages.map((img, idx) => (
+                  <div
+                    key={idx}
+                    className="relative group aspect-square bg-gray-100 rounded-xl overflow-hidden border border-gray-200 shadow-sm"
+                  >
+                    <img src={img} alt="Trabajo" className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => removeImage(idx, setPortfolioImages)}
+                      className="absolute top-2 right-2 bg-[#d50000] text-white rounded-full w-7 h-7 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity font-bold shadow-md"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => handleUpload(setPortfolioImages, 'mosstall_portfolio')}
+                  className="flex flex-col items-center justify-center aspect-square bg-slate-50 border-2 border-dashed border-gray-300 rounded-xl hover:border-green-600 hover:bg-green-50 transition-colors text-gray-500 cursor-pointer"
+                >
+                  <span className="text-3xl mb-1">📷</span>
+                  <span className="text-xs font-bold">Subir Foto</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 mt-8">
+              <button
+                type="button"
+                onClick={() => router.back()}
+                className="px-6 py-3.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 font-bold transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-8 py-3.5 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white font-black shadow-md disabled:opacity-50 transition-transform hover:-translate-y-0.5"
+              >
+                {saving ? 'Guardando...' : 'Guardar Perfil Público'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {/* SECCIÓN B: BILLETERA DE CUENTAS DE COBRO GUARDADAS (TASK 61B.3) */}
+        <section className="pt-10 border-t-2 border-gray-100 space-y-6">
+          <div>
+            <h2 className="text-2xl font-black text-[#1a237e]">
+              Billetera de Cuentas de Cobro (CBU / CVU / Alias)
+            </h2>
+            <p className="text-gray-500 text-sm mt-1 font-medium">
+              Guardá tus cuentas una vez para elegirlas en un clic al crear o editar tus tiendas.
+              Esta información es privada y nunca se muestra públicamente en el catálogo.
+            </p>
+          </div>
+
+          {/* Lista de cuentas guardadas */}
+          {bankAccounts.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {bankAccounts.map((acc) => (
+                <div
+                  key={acc.id}
+                  className="p-4 rounded-2xl border border-slate-200 bg-slate-50 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-black text-slate-900 text-sm">{acc.label}</h3>
+                      {acc.isDefault && (
+                        <span className="text-[10px] font-black uppercase bg-[#1a237e] text-white px-2 py-0.5 rounded-full">
+                          Principal
+                        </span>
+                      )}
+                    </div>
+                    {acc.bankOrWallet && (
+                      <p className="text-xs font-bold text-slate-500 mt-0.5">{acc.bankOrWallet}</p>
+                    )}
+                    <p className="text-xs text-slate-700 mt-2">
+                      <span className="font-bold">Titular:</span> {acc.holderName}
+                    </p>
+                    {acc.cbuOrCvu && (
+                      <p className="text-xs font-mono text-slate-600 mt-1 break-all">
+                        CBU/CVU: •••• {acc.cbuOrCvu.slice(-6)}
+                      </p>
+                    )}
+                    {acc.alias && (
+                      <p className="text-xs font-semibold text-indigo-800 mt-0.5">
+                        Alias: {acc.alias}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteBankAccount(acc.id)}
+                      disabled={deletingAccountId === acc.id}
+                      className="text-xs font-bold text-[#d50000] hover:underline disabled:opacity-50"
+                    >
+                      {deletingAccountId === acc.id ? 'Eliminando...' : 'Eliminar cuenta'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="p-4 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-xs font-semibold text-slate-500 text-center">
+              Todavía no tenés cuentas de cobro guardadas. Agregá tu primera cuenta abajo.
+            </div>
+          )}
+
+          {/* Formulario para agregar cuenta nueva */}
+          <form
+            onSubmit={handleAddBankAccount}
+            className="bg-slate-50/70 p-5 md:p-6 rounded-2xl border border-slate-200 space-y-4"
+          >
+            <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider">
+              + Agregar nueva cuenta de cobro
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+                  Nombre de la cuenta *
+                </label>
+                <input
+                  type="text"
+                  value={acctLabel}
+                  onChange={(e) => setAcctLabel(e.target.value)}
+                  placeholder="Ej: Mercado Pago Principal / Banco Macro"
+                  required
+                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+                  Banco o Billetera
+                </label>
+                <input
+                  type="text"
+                  value={acctBankOrWallet}
+                  onChange={(e) => setAcctBankOrWallet(e.target.value)}
+                  placeholder="Ej: Mercado Pago, Banco Macro, Brubank"
+                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="flex justify-between text-xs font-bold text-gray-500 mb-1.5 uppercase">
+                  <span>CBU / CVU (22 dígitos)</span>
+                  <span
+                    className={
+                      acctCbuOrCvu.length === 22 ? 'text-green-600 font-black' : 'text-gray-400'
+                    }
+                  >
+                    {acctCbuOrCvu.length}/22
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={22}
+                  value={acctCbuOrCvu}
+                  onChange={(e) => setAcctCbuOrCvu(e.target.value.replace(/\D/g, ''))}
+                  placeholder="22 dígitos numéricos"
+                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+                  Alias (6 a 20 caracteres)
+                </label>
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={acctAlias}
+                  onChange={(e) => setAcctAlias(e.target.value)}
+                  placeholder="Ej: mi.tienda.mp"
+                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+                  Titular de la cuenta *
+                </label>
+                <input
+                  type="text"
+                  value={acctHolderName}
+                  onChange={(e) => setAcctHolderName(e.target.value)}
+                  placeholder="Nombre y apellido del titular"
+                  required
+                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+                  CUIT / DNI del titular (Opcional)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={11}
+                  value={acctCuitOrDni}
+                  onChange={(e) => setAcctCuitOrDni(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Sin guiones"
+                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={acctIsDefault}
+                onChange={(e) => setAcctIsDefault(e.target.checked)}
+                className="h-4 w-4 rounded text-[#1a237e]"
+              />
+              Marcar como cuenta principal por defecto
+            </label>
+
+            <div className="flex flex-col sm:flex-row items-center gap-4 pt-2">
+              <button
+                type="submit"
+                disabled={savingAccount}
+                className="w-full sm:w-auto px-6 py-3 rounded-xl bg-green-600 hover:bg-green-700 text-white text-sm font-black shadow-sm disabled:opacity-50 transition-colors"
+              >
+                {savingAccount ? 'Guardando cuenta...' : 'Guardar en mi billetera'}
+              </button>
+              {bankingMessage && (
+                <span
+                  className={`text-xs font-bold px-3 py-1.5 rounded-lg border bg-white ${
+                    bankingMessage.includes('Error')
+                      ? 'text-[#d50000] border-red-200'
+                      : 'text-green-700 border-green-200'
+                  }`}
+                >
+                  {bankingMessage}
+                </span>
+              )}
+            </div>
+          </form>
+        </section>
       </div>
     </div>
   );

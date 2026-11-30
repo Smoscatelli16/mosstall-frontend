@@ -1,4 +1,4 @@
-// src/components/Navbar.tsx
+// components/Navbar.tsx
 "use client";
 
 import Link from 'next/link';
@@ -8,6 +8,7 @@ import MandatoryReviewModal from './MandatoryReviewModal';
 import {
   API_BASE,
   authFetch,
+  fetchCurrentUserProfile,
   getAccessToken,
   getStoredUser,
   logoutSession,
@@ -19,8 +20,12 @@ export default function Navbar() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isChecking, setIsChecking] = useState(true);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [userName, setUserName] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userAvatarUrl, setUserAvatarUrl] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState(false);
   const [isEmailVerified, setIsEmailVerified] = useState<boolean>(true);
+  const [isProfileComplete, setIsProfileComplete] = useState<boolean>(true);
   const [isResendingEmail, setIsResendingEmail] = useState(false);
   const [emailBannerNotice, setEmailBannerNotice] = useState<string | null>(null);
 
@@ -36,6 +41,7 @@ export default function Navbar() {
     setIsLoggedIn(false);
     setMandatoryReview(null);
     setCurrentUserId(null);
+    setUserAvatarUrl(null);
     setHasNotifications(false);
     await logoutSession(true);
   };
@@ -48,16 +54,24 @@ export default function Navbar() {
         setIsLoggedIn(false);
         setMandatoryReview(null);
         setCurrentUserId(null);
+        setUserAvatarUrl(null);
         setIsEmailVerified(true);
+        setIsProfileComplete(true);
         return;
       }
 
       const storedUser = getStoredUser();
       if (storedUser) {
         setCurrentUserId(storedUser.id);
+        setUserName(storedUser.name || null);
         setUserEmail(storedUser.email);
+        setUserAvatarUrl(storedUser.avatarUrl || null);
+        setAvatarError(false);
         if (typeof storedUser.isEmailVerified === 'boolean') {
           setIsEmailVerified(storedUser.isEmailVerified);
+        }
+        if (typeof storedUser.isProfileComplete === 'boolean') {
+          setIsProfileComplete(storedUser.isProfileComplete);
         }
       } else {
         const parts = token.split('.');
@@ -71,11 +85,14 @@ export default function Navbar() {
         }
       }
 
-      const resDashboard = await authFetch(
-        `${API_BASE}/user/dashboard`,
-        {},
-        { redirectOnAuthFailure: pathname !== '/login' && pathname !== '/register' }
-      );
+      const [resDashboard, me] = await Promise.all([
+        authFetch(
+          `${API_BASE}/user/dashboard`,
+          {},
+          { redirectOnAuthFailure: pathname !== '/login' && pathname !== '/register' }
+        ),
+        fetchCurrentUserProfile(false),
+      ]);
 
       if (resDashboard.status === 401) {
         setIsLoggedIn(false);
@@ -86,16 +103,14 @@ export default function Navbar() {
 
       setIsLoggedIn(true);
 
-      // Actualizar estado más reciente de token tras posible renovación silenciosa
-      const latestToken = getAccessToken();
-      if (latestToken) {
-        const parts = latestToken.split('.');
-        if (parts.length === 3) {
-          const payload = JSON.parse(atob(parts[1]));
-          if (typeof payload.isEmailVerified === 'boolean') {
-            setIsEmailVerified(payload.isEmailVerified);
-          }
-        }
+      if (me) {
+        setCurrentUserId(me.id);
+        setUserName(me.name || null);
+        setUserEmail(me.email);
+        setUserAvatarUrl(me.avatarUrl || null);
+        setAvatarError(false);
+        if (typeof me.isEmailVerified === 'boolean') setIsEmailVerified(me.isEmailVerified);
+        if (typeof me.isProfileComplete === 'boolean') setIsProfileComplete(me.isProfileComplete);
       }
 
       if (resDashboard.ok) {
@@ -145,11 +160,25 @@ export default function Navbar() {
 
   useEffect(() => {
     const onAuthChanged = () => {
-      void checkGlobalStatus();
+      const updated = getStoredUser();
+      if (updated) {
+        setUserAvatarUrl(updated.avatarUrl || null);
+        setAvatarError(false);
+        setUserName(updated.name || null);
+        if (typeof updated.isProfileComplete === 'boolean') {
+          setIsProfileComplete(updated.isProfileComplete);
+        }
+        if (typeof updated.isEmailVerified === 'boolean') {
+          setIsEmailVerified(updated.isEmailVerified);
+        }
+      } else {
+        setIsLoggedIn(false);
+        setUserAvatarUrl(null);
+      }
     };
     window.addEventListener('mv-auth-changed', onAuthChanged);
     return () => window.removeEventListener('mv-auth-changed', onAuthChanged);
-  }, [checkGlobalStatus]);
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -187,11 +216,19 @@ export default function Navbar() {
     }
   };
 
+  const userInitials = (userName || userEmail || 'U')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase();
+
   return (
     <>
       {mandatoryReview && <MandatoryReviewModal />}
 
-      <nav className="w-full bg-white shadow-sm border-b border-slate-200/80 sticky top-0 z-[999]">
+      <nav className="w-full bg-white shadow-sm border-b border-slate-200/80 sticky top-0 z-999">
         <div className="container mx-auto px-4 sm:px-6 max-w-7xl">
           <div className="flex justify-between items-center h-14">
             <Link
@@ -224,7 +261,7 @@ export default function Navbar() {
                         </button>
 
                         {isPublishMenuOpen && (
-                          <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden py-1.5 animate-in fade-in zoom-in-95 duration-150 origin-top-right z-[1000]">
+                          <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden py-1.5 animate-in fade-in zoom-in-95 duration-150 origin-top-right z-1000">
                             <Link
                               href="/publicar"
                               className="block px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#1a237e] transition-colors border-b border-slate-100"
@@ -245,9 +282,21 @@ export default function Navbar() {
                         <button
                           onClick={() => setIsMenuOpen(!isMenuOpen)}
                           className="flex items-center gap-2 focus:outline-none group"
+                          aria-label="Menú de usuario"
                         >
-                          <div className="relative h-9 w-9 rounded-full bg-slate-100 border border-slate-200 group-hover:border-[#1a237e]/40 transition-colors flex items-center justify-center overflow-hidden">
-                            <span className="text-base">👤</span>
+                          <div className="relative h-9 w-9 rounded-full bg-[#1a237e] text-white border border-slate-200 group-hover:border-[#1a237e]/60 transition-colors flex items-center justify-center overflow-hidden">
+                            {userAvatarUrl && !avatarError ? (
+                              <img
+                                src={userAvatarUrl}
+                                alt={userName || 'Usuario'}
+                                onError={() => setAvatarError(true)}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <span className="text-xs font-black tracking-tight">
+                                {userInitials}
+                              </span>
+                            )}
                             {hasNotifications && (
                               <span className="absolute top-0 right-0 block h-2.5 w-2.5 rounded-full bg-[#d50000] ring-2 ring-white animate-pulse" />
                             )}
@@ -255,7 +304,16 @@ export default function Navbar() {
                         </button>
 
                         {isMenuOpen && (
-                          <div className="absolute right-0 mt-2 w-60 bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden py-1.5 animate-in fade-in zoom-in-95 duration-150 origin-top-right z-[1000]">
+                          <div className="absolute right-0 mt-2 w-60 bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden py-1.5 animate-in fade-in zoom-in-95 duration-150 origin-top-right z-1000">
+                            {!isProfileComplete && (
+                              <Link
+                                href="/onboarding/profile"
+                                className="block px-4 py-2.5 text-xs font-black text-amber-800 bg-amber-50 hover:bg-amber-100 transition-colors border-b border-amber-200"
+                              >
+                                ⚠️ Completar datos para operar
+                              </Link>
+                            )}
+
                             <Link
                               href="/publicar"
                               className="block sm:hidden px-4 py-2.5 text-sm text-[#1a237e] font-bold hover:bg-slate-50 transition-colors border-b border-slate-100"
@@ -292,7 +350,7 @@ export default function Navbar() {
                                 href="/profile/edit"
                                 className="block px-4 py-2 text-sm text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
                               >
-                                ✏️ Editar Perfil
+                                ✏️ Editar Perfil y Cuentas
                               </Link>
                             </div>
 

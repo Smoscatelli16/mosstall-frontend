@@ -32,14 +32,27 @@ export default function AuthCallbackPage() {
         throw new Error(data.error || 'No se pudo validar tu cuenta con el servidor.');
       }
 
+      const isProfileComplete =
+        typeof data.isProfileComplete === 'boolean'
+          ? data.isProfileComplete
+          : Boolean(data.user?.isProfileComplete);
+
       saveSession({
         token: data.token,
         refreshToken: data.refreshToken,
-        user: data.user,
+        user: {
+          ...data.user,
+          isProfileComplete,
+        },
       });
 
-      setStatus('¡Listo! Ingresando a Mission Vende...');
-      window.location.assign('/');
+      if (!isProfileComplete) {
+        setStatus('¡Cuenta conectada! Completá tus datos operativos para continuar...');
+        window.location.assign('/onboarding/profile');
+      } else {
+        setStatus('¡Listo! Ingresando a Mission Vende...');
+        window.location.assign('/');
+      }
     };
 
     const handleAuthCallback = async () => {

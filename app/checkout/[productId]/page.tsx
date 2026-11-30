@@ -1,4 +1,4 @@
-// src/app/checkout/[productId]/page.tsx
+// app/checkout/[productId]/page.tsx
 "use client";
 
 import { useState, useEffect, useCallback } from 'react';
@@ -17,8 +17,12 @@ import TransferQrView from './TransferQrView';
 import OrderSummaryCard from './OrderSummaryCard';
 import MercadoPagoBrickView from './MercadoPagoBrickView';
 import DeliveryAddressSection from './DeliveryAddressSection';
-
-const API_BASE = 'https://mosstall-desa-production.up.railway.app/api';
+import {
+  API_BASE,
+  authFetch,
+  fetchCurrentUserProfile,
+  getAccessToken,
+} from '../../../lib/authSession';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -29,11 +33,9 @@ export default function CheckoutPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Estado Split OAuth & Cotización exacta del backend
   const [isMpSplitEnabled, setIsMpSplitEnabled] = useState<boolean>(false);
   const [serverBreakdown, setServerBreakdown] = useState<CheckoutBreakdown | null>(null);
 
-  // Selección del Riel de Pago
   const [gateway, setGateway] = useState<PaymentGateway>('MERCADO_PAGO');
   const [isProcessing, setIsProcessing] = useState(false);
   const [bindResponse, setBindResponse] = useState<BindTransferData | null>(null);
@@ -42,7 +44,6 @@ export default function CheckoutPage() {
     transactionId?: string;
   } | null>(null);
 
-  // Estados de Logística (Flujo Domicilios estilo Mercado Libre)
   const [deliveryType, setDeliveryType] = useState<DeliveryType>('PICKUP');
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [shippingAddress, setShippingAddress] = useState('');
@@ -50,7 +51,6 @@ export default function CheckoutPage() {
   const [shippingCost, setShippingCost] = useState(0);
   const [shippingDistanceKm, setShippingDistanceKm] = useState<number | null>(null);
 
-  // Telemetría PostHog desacoplada (Briefs #055 y #056)
   const {
     trackShippingCalculated,
     trackPaymentMethodSelected,
@@ -67,7 +67,17 @@ export default function CheckoutPage() {
     if (!genericId) return;
 
     const fetchCheckoutData = async () => {
-      const token = localStorage.getItem('token');
+      const token = getAccessToken();
+
+      // Guarda de perfil operativo completo en Checkout (Task 61B.1)
+      if (token) {
+        const me = await fetchCurrentUserProfile(false);
+        if (me && me.isProfileComplete === false) {
+          router.replace(`/onboarding/profile?next=${encodeURIComponent(`/checkout/${genericId}`)}`);
+          return;
+        }
+      }
+
       try {
         let currentData: CheckoutData | null = null;
         const prodRes = await fetch(`${API_BASE}/products/${genericId}`);
@@ -91,9 +101,7 @@ export default function CheckoutPage() {
             setGateway('BIND');
           }
         } else if (token) {
-          const txRes = await fetch(`${API_BASE}/transactions/${genericId}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
+          const txRes = await authFetch(`${API_BASE}/transactions/${genericId}`);
           if (txRes.ok) {
             const tx = await txRes.json();
             if (tx.state !== 'PENDING') {
@@ -125,31 +133,30 @@ export default function CheckoutPage() {
       }
     };
 
-    fetchCheckoutData();
-  }, [genericId]);
+    void fetchCheckoutData();
+  }, [genericId, router]);
 
-  // Sincronización con /api/payments/mp/quote para exactitud al centavo y estado Split OAuth
   useEffect(() => {
     if (!checkoutData || checkoutData.type !== 'PRODUCT') return;
-    const token = localStorage.getItem('token');
-    if (!token) return;
+    if (!getAccessToken()) return;
 
     const currentShipping = deliveryType === 'SHIPPING' ? shippingCost : 0;
 
     const syncQuote = async () => {
       try {
-        const res = await fetch(`${API_BASE}/payments/mp/quote`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+        const res = await authFetch(
+          `${API_BASE}/payments/mp/quote`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              productId: checkoutData.id,
+              shippingCost: currentShipping,
+              applyGatewaySurcharge: gateway === 'MERCADO_PAGO',
+            }),
           },
-          body: JSON.stringify({
-            productId: checkoutData.id,
-            shippingCost: currentShipping,
-            applyGatewaySurcharge: gateway === 'MERCADO_PAGO',
-          }),
-        });
+          { redirectOnAuthFailure: false }
+        );
         if (!res.ok) return;
         const data = await res.json();
         if (typeof data.isMpSplitEnabled === 'boolean') {
@@ -245,8 +252,14 @@ export default function CheckoutPage() {
   }, []);
 
   const handleConfirmOrder = async () => {
-    const token = localStorage.getItem('token');
+    const token = getAccessToken();
     if (!token) return router.push('/login');
+
+    const me = await fetchCurrentUserProfile(true);
+    if (me && me.isProfileComplete === false) {
+      router.push(`/onboarding/profile?next=${encodeURIComponent(`/checkout/${genericId}`)}`);
+      return;
+    }
 
     if (deliveryType === 'SHIPPING' && (!selectedAddressId || shippingCost === 0)) {
       setError('Seleccioná o guardá un domicilio de entrega antes de continuar.');
@@ -269,12 +282,9 @@ export default function CheckoutPage() {
     };
 
     try {
-      const res = await fetch(`${API_BASE}/transactions`, {
+      const res = await authFetch(`${API_BASE}/transactions`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestBody),
       });
 
@@ -384,7 +394,6 @@ export default function CheckoutPage() {
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
             <div className="lg:col-span-7 space-y-4">
-              {/* Forma de Entrega y Domicilios estilo Mercado Libre */}
               <DeliveryAddressSection
                 storeId={checkoutData.storeId}
                 deliveryType={deliveryType}
@@ -396,7 +405,6 @@ export default function CheckoutPage() {
                 onQuoteReset={handleQuoteReset}
               />
 
-              {/* Medio de Pago */}
               <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm">
                 <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2.5 mb-3.5">
                   Medio de Pago
@@ -470,7 +478,6 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
-              {/* Payment Brick embebido (Task 60.3) */}
               {showInlineBrick && (
                 <MercadoPagoBrickView
                   productId={checkoutData.id}
@@ -483,7 +490,6 @@ export default function CheckoutPage() {
               )}
             </div>
 
-            {/* Resumen de la Orden */}
             <OrderSummaryCard
               checkoutData={checkoutData}
               deliveryType={deliveryType}

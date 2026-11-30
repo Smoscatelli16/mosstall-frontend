@@ -1,4 +1,4 @@
-// src/lib/authSession.ts
+// lib/authSession.ts
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 export const API_BASE = 'https://mosstall-desa-production.up.railway.app/api';
@@ -13,6 +13,10 @@ export interface StoredUser {
   name?: string | null;
   role?: string;
   isEmailVerified?: boolean;
+  avatarUrl?: string | null;
+  isProfileComplete?: boolean;
+  phone?: string | null;
+  dni?: string | null;
 }
 
 let supabaseInstance: SupabaseClient | null = null;
@@ -65,7 +69,9 @@ export const saveSession = (payload: {
     localStorage.setItem(REFRESH_TOKEN_KEY, payload.refreshToken);
   }
   if (payload.user) {
-    localStorage.setItem(USER_KEY, JSON.stringify(payload.user));
+    const prev = getStoredUser();
+    const merged: StoredUser = { ...(prev || {}), ...payload.user };
+    localStorage.setItem(USER_KEY, JSON.stringify(merged));
   }
   window.dispatchEvent(new Event('mv-auth-changed'));
 };
@@ -78,7 +84,6 @@ export const clearSession = () => {
   window.dispatchEvent(new Event('mv-auth-changed'));
 };
 
-// Control de concurrencia: si 3 peticiones fallan con 401 al mismo tiempo, dispara un solo refresh
 let activeRefreshPromise: Promise<string | null> | null = null;
 let isRedirectingToLogin = false;
 
@@ -130,7 +135,6 @@ export const refreshAccessToken = async (): Promise<string | null> => {
   return activeRefreshPromise;
 };
 
-// Interceptor global de fetch con reintento único ante 401 por token expirado (Task 61A.2)
 export const authFetch = async (
   input: RequestInfo | URL,
   init: RequestInit = {},
@@ -170,6 +174,34 @@ export const authFetch = async (
   return response;
 };
 
+export const fetchCurrentUserProfile = async (
+  redirectOnAuthFailure = false
+): Promise<StoredUser | null> => {
+  const token = getAccessToken();
+  if (!token) return null;
+
+  try {
+    const res = await authFetch(`${API_BASE}/user/me`, {}, { redirectOnAuthFailure });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const normalized: StoredUser = {
+      id: data.id,
+      email: data.email,
+      name: data.name,
+      role: data.role,
+      isEmailVerified: data.isEmailVerified,
+      avatarUrl: data.avatarUrl ?? null,
+      isProfileComplete: Boolean(data.isProfileComplete),
+      phone: data.phone ?? null,
+      dni: data.dni ?? null,
+    };
+    saveSession({ user: normalized });
+    return normalized;
+  } catch {
+    return null;
+  }
+};
+
 export const logoutSession = async (redirectToLogin = true) => {
   const currentRefresh = getRefreshToken();
   clearSession();
@@ -194,7 +226,6 @@ export const logoutSession = async (redirectToLogin = true) => {
   }
 };
 
-// Asistente anti-typos de dominios frecuentes (Task 61A.3)
 const DOMAIN_TYPO_MAP: Record<string, string> = {
   'gamil.com': 'gmail.com',
   'gmial.com': 'gmail.com',
