@@ -6,7 +6,15 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import CreateStoreForm from '../../components/CreateStoreForm';
 import StoreAvatar from '../../components/StoreAvatar';
+import ImageOrderUploader from '../../components/ImageOrderUploader';
 import { API_BASE, authFetch, fetchCurrentUserProfile, getAccessToken } from '../../lib/authSession';
+import {
+  CurrencyCode,
+  formatCurrencyInput,
+  formatProductPrice,
+  getCurrencySymbol,
+  parseCurrencyInput,
+} from '../../lib/currency';
 
 type Category = {
   id: string;
@@ -39,7 +47,8 @@ export default function PublishPage() {
   const [type, setType] = useState<ListingType>('PRODUCTO');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [price, setPrice] = useState('');
+  const [priceInput, setPriceInput] = useState('');
+  const [currency, setCurrency] = useState<CurrencyCode>('ARS');
   const [stock, setStock] = useState('1');
 
   const [images, setImages] = useState<string[]>([]);
@@ -64,7 +73,6 @@ export default function PublishPage() {
   const [message, setMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Guarda de perfil operativo completo (Task 61B.1) + Carga de tiendas
   useEffect(() => {
     const initPublishAccess = async () => {
       const token = getAccessToken();
@@ -150,43 +158,6 @@ export default function PublishPage() {
     void fetchCategories();
   }, []);
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-
-    setIsUploading(true);
-    const uploadedUrls: string[] = [];
-
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const formData = new FormData();
-
-      formData.append('file', file);
-      formData.append('upload_preset', 'mosstall_uploads');
-
-      try {
-        const res = await fetch('https://api.cloudinary.com/v1_1/dpydplv3x/image/upload', {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (!res.ok) throw new Error('Falló la subida');
-
-        const data = await res.json();
-        uploadedUrls.push(data.secure_url);
-      } catch {
-        alert('Error al subir una imagen. Intenta de nuevo.');
-      }
-    }
-
-    setImages((prev) => [...prev, ...uploadedUrls]);
-    setIsUploading(false);
-  };
-
-  const removeImage = (indexToRemove: number) => {
-    setImages(images.filter((_, index) => index !== indexToRemove));
-  };
-
   const getMediaLabel = () => {
     if (type === 'SERVICIO') return 'Imágenes del Servicio';
     if (type === 'INFOPRODUCTO') return 'Portada del Infoproducto';
@@ -205,14 +176,17 @@ export default function PublishPage() {
       } else if (type === 'INFOPRODUCTO') {
         return name.includes('infoproducto') || name.includes('digital') || isVarios;
       } else {
-        return !name.includes('servicio') && !name.includes('infoproducto') && !name.includes('digital');
+        return (
+          !name.includes('servicio') &&
+          !name.includes('infoproducto') &&
+          !name.includes('digital')
+        );
       }
     });
   }, [categories, type]);
 
   const groupedCategories = useMemo(() => {
     const search = categorySearch.toLowerCase();
-
     if (!search) return typeFilteredRoots;
 
     return typeFilteredRoots
@@ -295,6 +269,8 @@ export default function PublishPage() {
     }
   };
 
+  const parsedPrice = parseCurrencyInput(priceInput);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage('');
@@ -324,14 +300,13 @@ export default function PublishPage() {
       return;
     }
 
-    const numPrice = parseFloat(price);
-    if (type === 'PRODUCTO' && (!price || numPrice <= 0)) {
-      setMessage('Error: Precio obligatorio.');
+    if (type === 'PRODUCTO' && parsedPrice <= 0) {
+      setMessage('Error: Ingresá un precio válido.');
       setIsSubmitting(false);
       return;
     }
 
-    const numStock = parseInt(stock);
+    const numStock = parseInt(stock, 10);
     if (type === 'PRODUCTO' && (!stock || numStock < 1)) {
       setMessage('Error: El stock debe ser al menos 1.');
       setIsSubmitting(false);
@@ -342,7 +317,8 @@ export default function PublishPage() {
       storeId: selectedStoreId,
       title,
       description,
-      price: price === '' ? 0 : numPrice,
+      price: parsedPrice,
+      currency,
       categoryId,
       type,
       stock: type === 'PRODUCTO' ? numStock : 1,
@@ -350,8 +326,8 @@ export default function PublishPage() {
       condition: type === 'PRODUCTO' && condition ? condition : null,
       brand: isVehicleCategory ? brand : null,
       model: isVehicleCategory ? model : null,
-      year: isVehicleCategory ? parseInt(year) : null,
-      mileage: isVehicleCategory ? parseInt(mileage) : null,
+      year: isVehicleCategory && year ? parseInt(year, 10) : null,
+      mileage: isVehicleCategory && mileage ? parseInt(mileage, 10) : null,
       suggestedCategory: showSuggestionInput ? suggestedCategory : null,
     };
 
@@ -366,7 +342,7 @@ export default function PublishPage() {
 
       if (response.ok) {
         setMessage('¡Publicación creada! Redirigiendo...');
-        setTimeout(() => router.push(`/product/${data.id}`), 1500);
+        setTimeout(() => router.push(`/product/${data.id}`), 1200);
       } else {
         setMessage(`Error: ${data.error || 'Verifica los datos'}`);
         setIsSubmitting(false);
@@ -385,7 +361,6 @@ export default function PublishPage() {
     );
   }
 
-  const parsedPrice = parseFloat(price);
   const activeStore = myStores.find((s) => s.id === selectedStoreId);
 
   return (
@@ -472,83 +447,14 @@ export default function PublishPage() {
                 </p>
               </div>
 
-              <div>
-                <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
-                  {getMediaLabel()}
-                </label>
-                <div className="flex items-center justify-center w-full">
-                  <label
-                    htmlFor="dropzone-file"
-                    className={`flex flex-col items-center justify-center w-full h-36 border-2 border-gray-300 border-dashed rounded-xl cursor-pointer bg-slate-50 hover:bg-gray-100 transition-colors ${
-                      isUploading ? 'opacity-50 cursor-wait' : ''
-                    }`}
-                  >
-                    <div className="flex flex-col items-center justify-center pt-5 pb-6">
-                      {isUploading ? (
-                        <p className="text-sm font-bold text-[#1a237e] animate-pulse">
-                          Subiendo imagen...
-                        </p>
-                      ) : (
-                        <>
-                          <svg
-                            className="w-10 h-10 mb-3 text-gray-400"
-                            aria-hidden="true"
-                            xmlns="http://www.w3.org/2000/svg"
-                            fill="none"
-                            viewBox="0 0 20 16"
-                          >
-                            <path
-                              stroke="currentColor"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth="2"
-                              d="M13 13h3a3 3 0 0 0 0-6h-.025A5.56 5.56 0 0 0 16 6.5 5.5 5.5 0 0 0 5.207 5.021C5.137 5.017 5.071 5 5 5a4 4 0 0 0 0 8h2.167M10 15V6m0 0L8 8m2-2 2 2"
-                            />
-                          </svg>
-                          <p className="text-sm text-gray-600">
-                            <span className="font-bold">Haz clic para subir</span>
-                          </p>
-                          <p className="text-xs text-gray-400 font-medium mt-1">
-                            PNG, JPG (Máx. 10MB)
-                          </p>
-                        </>
-                      )}
-                    </div>
-                    <input
-                      id="dropzone-file"
-                      type="file"
-                      className="hidden"
-                      multiple
-                      accept="image/*"
-                      onChange={handleImageUpload}
-                      disabled={isUploading}
-                    />
-                  </label>
-                </div>
-                {images.length > 0 && (
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 mt-4">
-                    {images.map((url, index) => (
-                      <div
-                        key={index}
-                        className="relative aspect-square rounded-xl shadow-sm border border-gray-200 overflow-hidden group"
-                      >
-                        <img
-                          src={url}
-                          alt={`Foto ${index + 1}`}
-                          className="w-full h-full object-cover transition-transform group-hover:scale-105"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeImage(index)}
-                          className="absolute top-1 right-1 bg-white border border-gray-200 text-[#d50000] h-6 w-6 flex items-center justify-center rounded-full text-xs font-black shadow-sm hover:bg-red-50 hover:scale-110 transition-all"
-                        >
-                          X
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {/* Grilla interactiva con Drag & Drop + Controles Mobile + Portada (Task 61C.2) */}
+              <ImageOrderUploader
+                label={getMediaLabel()}
+                images={images}
+                onChange={setImages}
+                onUploadingChange={setIsUploading}
+                disabled={isSubmitting}
+              />
 
               <div className="relative">
                 <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
@@ -784,33 +690,78 @@ export default function PublishPage() {
                     required
                   />
                 </div>
-                <div>
-                  <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
-                    Precio ($)
-                  </label>
-                  <input
-                    type="number"
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 bg-slate-50 p-3.5 text-gray-900 font-black text-lg focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
-                    placeholder={type === 'PRODUCTO' ? '0.00' : '0.00 (Opcional)'}
-                    required={type === 'PRODUCTO'}
-                    step="0.01"
-                  />
 
-                  {parsedPrice > 0 && (
+                {/* Precio formateado con separador de miles + Selector ARS / USD (Task 61C.1) */}
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label className="block text-sm font-bold text-gray-700 uppercase tracking-wide">
+                      Precio y Moneda
+                    </label>
+                    <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => setCurrency('ARS')}
+                        className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
+                          currency === 'ARS'
+                            ? 'bg-[#1a237e] text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        ARS ($)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCurrency('USD')}
+                        className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
+                          currency === 'USD'
+                            ? 'bg-emerald-700 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        USD (U$S)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-stretch rounded-xl">
+                    <span className="inline-flex items-center justify-center px-4 rounded-l-xl border border-r-0 border-gray-200 bg-slate-100 text-[#1a237e] font-black text-base select-none shrink-0">
+                      {getCurrencySymbol(currency)}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={priceInput}
+                      onChange={(e) => setPriceInput(formatCurrencyInput(e.target.value))}
+                      className="w-full rounded-r-xl border border-gray-200 bg-slate-50 p-3.5 text-gray-900 font-black text-lg focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
+                      placeholder={type === 'PRODUCTO' ? '1.800.000' : '0 (Opcional)'}
+                      required={type === 'PRODUCTO'}
+                    />
+                  </div>
+
+                  {parsedPrice > 0 && currency === 'ARS' && (
                     <div className="mt-3 p-3 bg-green-50 rounded-lg border border-green-100 flex items-center gap-2">
                       <span className="text-xl">💰</span>
                       <p className="text-sm text-green-800 font-medium">
                         Recibirás limpio:{' '}
-                        <span className="font-black">${(parsedPrice * 0.95).toFixed(2)}</span>
+                        <span className="font-black">
+                          {formatProductPrice(parsedPrice * 0.95, 'ARS')}
+                        </span>
                         <span className="block text-xs text-green-600/80">
                           (Descuento del 5% de tarifa de plataforma)
                         </span>
                       </p>
                     </div>
                   )}
+
+                  {currency === 'USD' && (
+                    <div className="mt-3 p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-900 font-medium">
+                      💵 Las publicaciones en <strong>Dólares (U$S)</strong> habilitan el flujo de{' '}
+                      <strong>acuerdo directo con el comprador</strong> en el checkout, evitando
+                      errores cambiarios con tarjetas en pesos.
+                    </div>
+                  )}
                 </div>
+
                 <div>
                   <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
                     Descripción

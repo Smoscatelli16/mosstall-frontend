@@ -1,17 +1,22 @@
-// src/app/product/[productId]/types.ts
+// app/product/[productId]/types.ts
+import type { CurrencyCode } from '../../../lib/currency';
+
 export type StoreOwner = {
   id: string;
   name: string | null;
-  email: string;
+  email?: string;
+  avatarUrl?: string | null;
 };
 
 export type StoreInfo = {
   id: string;
   name: string;
+  logoUrl?: string | null;
   type: string;
   ratingAverage: number;
   totalReviews: number;
   totalSales: number;
+  isMpConnected?: boolean;
   owner: StoreOwner;
   ownerId: string;
 };
@@ -33,6 +38,7 @@ export type Product = {
   title: string;
   description: string;
   price: number;
+  currency?: CurrencyCode;
   images: string[];
   createdAt: string;
   store: StoreInfo;

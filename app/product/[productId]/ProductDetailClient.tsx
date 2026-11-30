@@ -1,14 +1,16 @@
-// src/app/product/[productId]/ProductDetailClient.tsx
+// app/product/[productId]/ProductDetailClient.tsx
 "use client";
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ConfirmActionModal from '../../../components/ConfirmActionModal';
+import StoreAvatar from '../../../components/StoreAvatar';
 import ProductGallery from './ProductGallery';
 import ProductQuestionsSection from './ProductQuestionsSection';
 import { useProductTelemetry } from './useProductTelemetry';
 import { Product, ProductDetailClientProps, TransactionResponse } from './types';
+import { CurrencyCode, formatProductPrice } from '../../../lib/currency';
 
 type PendingPurchaseAction = 'PURCHASE' | 'CONTACT' | null;
 
@@ -35,13 +37,11 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     initialProduct?.images && initialProduct.images.length > 0 ? initialProduct.images[0] : null
   );
 
-  // Compra y Modal Corporativo (Task 56B.2)
   const [purchaseMessage, setPurchaseMessage] = useState('');
   const [isPurchasing, setIsPurchasing] = useState(false);
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingPurchaseAction>(null);
 
-  // Telemetría PostHog desacoplada (Briefs #055 y #056)
   useProductTelemetry(productId, product);
 
   useEffect(() => {
@@ -55,7 +55,9 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
         setError(null);
         setPurchaseMessage('');
 
-        const response = await fetch(`https://mosstall-desa-production.up.railway.app/api/products/${productId}`);
+        const response = await fetch(
+          `https://mosstall-desa-production.up.railway.app/api/products/${productId}`
+        );
 
         if (!response.ok) {
           const data = await response.json();
@@ -75,14 +77,14 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
       }
     };
 
-    fetchAndSetProduct();
+    void fetchAndSetProduct();
   }, [productId, initialProduct]);
 
   const requestPurchase = () => {
     if (isPurchasing || isRedirecting) return;
     const token = localStorage.getItem('token');
     if (!token) {
-      setPurchaseMessage('Error: Debes iniciar sesión para comprar.');
+      setPurchaseMessage('Error: Debes iniciar sesión para continuar.');
       return;
     }
     setPurchaseMessage('');
@@ -92,7 +94,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   const executePurchase = () => {
     setPendingAction(null);
     setIsRedirecting(true);
-    setPurchaseMessage('Confirmando compra...');
+    setPurchaseMessage('Abriendo checkout...');
     router.push(`/checkout/${productId}`);
   };
 
@@ -120,11 +122,14 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     setPurchaseMessage('Enviando solicitud de trabajo...');
 
     try {
-      const response = await fetch('https://mosstall-desa-production.up.railway.app/api/transactions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ productId }),
-      });
+      const response = await fetch(
+        'https://mosstall-desa-production.up.railway.app/api/transactions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ productId }),
+        }
+      );
       const data: TransactionResponse = await response.json();
 
       if (response.ok) {
@@ -165,22 +170,35 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     );
   }
 
+  const productCurrency: CurrencyCode =
+    (product as Product & { currency?: CurrencyCode }).currency === 'USD' ? 'USD' : 'ARS';
+  const isUsd = productCurrency === 'USD';
   const showPrice = product.price > 0;
   const isService = product.type === 'SERVICIO';
-  const priceDisplay = showPrice ? `$${product.price.toLocaleString('es-AR')}` : isService ? 'A Cotizar' : 'GRATIS';
-  const canBuyDirectly = (product.type === 'PRODUCTO' || product.type === 'INFOPRODUCTO') && product.price > 0;
-  const hasSpecs = product.brand || product.model || product.year || (product.mileage !== null && product.mileage !== undefined);
+  const priceDisplay = showPrice
+    ? formatProductPrice(product.price, productCurrency)
+    : isService
+      ? 'A Cotizar'
+      : 'GRATIS';
+  const canBuyDirectly =
+    (product.type === 'PRODUCTO' || product.type === 'INFOPRODUCTO') && product.price > 0;
+  const hasSpecs =
+    product.brand ||
+    product.model ||
+    product.year ||
+    (product.mileage !== null && product.mileage !== undefined);
   const isOwner = currentUserId === product.store?.owner?.id;
 
   const visibleStoreName = product.store?.name || product.store?.owner?.name || 'Tienda Oficial';
-  const storeInitial = visibleStoreName.trim().charAt(0).toUpperCase();
+  const storeLogoUrl = (product.store as { logoUrl?: string | null } | undefined)?.logoUrl;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
       <main className="container mx-auto px-4 py-4 md:py-5 max-w-6xl">
-        {/* Breadcrumb Compacto */}
         <div className="text-xs text-slate-500 mb-3 flex items-center gap-2 font-medium">
-          <Link href="/" className="hover:text-[#1a237e] transition-colors">Inicio</Link>
+          <Link href="/" className="hover:text-[#1a237e] transition-colors">
+            Inicio
+          </Link>
           <span>/</span>
           <span className="text-[#1a237e] font-bold">{product.category?.name || 'Otros'}</span>
           {product.suggestedCategory && (
@@ -189,7 +207,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Columna Izquierda: Galería + Zoom + Lightbox */}
           <ProductGallery
             images={product.images}
             title={product.title}
@@ -197,10 +214,9 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
             onSelectImage={setSelectedImage}
           />
 
-          {/* Columna Derecha: Info + Compra + Descripción */}
           <div className="lg:col-span-6 space-y-4">
             <div className="bg-white p-5 lg:p-6 rounded-2xl shadow-sm border border-slate-200">
-              <div className="flex items-center gap-2.5 mb-2.5">
+              <div className="flex items-center gap-2.5 mb-2.5 flex-wrap">
                 <span
                   className={`px-2.5 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wider ${
                     product.status === 'DISPONIBLE'
@@ -214,6 +230,11 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 <span className="text-slate-500 text-[11px] font-bold uppercase tracking-wider">
                   {product.type}
                 </span>
+                {isUsd && showPrice && (
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    Precio en Dólares (USD)
+                  </span>
+                )}
               </div>
 
               <h1 className="text-2xl md:text-3xl font-black text-slate-900 mb-2 leading-tight tracking-tight">
@@ -224,14 +245,18 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 <span className="text-3xl md:text-4xl font-black text-[#1a237e] tracking-tight">
                   {priceDisplay}
                 </span>
-                {isService && <span className="text-slate-500 text-sm font-medium">/ estimado</span>}
+                {isService && (
+                  <span className="text-slate-500 text-sm font-medium">/ estimado</span>
+                )}
               </div>
 
-              {/* Seller Info con Inicial Sincronizada */}
               <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200/80 mb-4 transition-colors hover:border-[#1a237e]/30">
-                <div className="w-10 h-10 rounded-full bg-[#1a237e] flex items-center justify-center font-black text-white text-base shadow-sm shrink-0">
-                  {storeInitial}
-                </div>
+                <StoreAvatar
+                  logoUrl={storeLogoUrl}
+                  name={visibleStoreName}
+                  size="sm"
+                  shape="circle"
+                />
                 <div className="min-w-0">
                   <p className="text-[10px] text-slate-500 uppercase font-bold tracking-widest">
                     Publicado por
@@ -245,7 +270,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 </div>
               </div>
 
-              {/* Especificaciones Técnicas */}
               {hasSpecs && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 mb-4">
                   {product.brand && (
@@ -277,7 +301,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 </div>
               )}
 
-              {/* Botones de Acción */}
               {isOwner ? (
                 <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-center">
                   <p className="text-[#1a237e] font-black text-sm">Esta es tu publicación</p>
@@ -294,7 +317,11 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                         disabled={isPurchasing || isRedirecting}
                         className="w-full bg-[#1a237e] hover:bg-[#121858] text-white font-black py-3 rounded-xl text-base shadow-md shadow-[#1a237e]/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-wait"
                       >
-                        {isRedirecting ? 'Confirmando...' : 'Comprar Ahora'}
+                        {isRedirecting
+                          ? 'Redirigiendo...'
+                          : isUsd
+                            ? 'Acordar pago / Contactar al vendedor'
+                            : 'Comprar Ahora'}
                       </button>
                     ) : (
                       <button
@@ -322,7 +349,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
               )}
             </div>
 
-            {/* Descripción */}
             <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
               <h3 className="text-base font-black text-slate-900 mb-2">Descripción</h3>
               <p className="text-slate-700 leading-relaxed whitespace-pre-line text-sm">
@@ -332,7 +358,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           </div>
         </div>
 
-        {/* Sección de Preguntas y Respuestas */}
         <ProductQuestionsSection
           productId={productId}
           questions={product.questions}
@@ -341,12 +366,15 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           currentUserId={currentUserId}
         />
 
-        {/* Modales de Compra / Servicio */}
         <ConfirmActionModal
           isOpen={pendingAction === 'PURCHASE'}
-          title="Confirmar compra"
-          description="Tu operación queda protegida por el Fideicomiso de Mission Vende y el cobro se realiza recién al confirmar el medio de pago."
-          confirmLabel="Confirmar"
+          title={isUsd ? 'Acordar operación en Dólares (USD)' : 'Confirmar compra'}
+          description={
+            isUsd
+              ? 'Esta publicación está expresada en dólares (U$S). En el siguiente paso podrás iniciar el acuerdo directo con el vendedor sin recargos cambiarios.'
+              : 'Tu operación queda protegida por el Fideicomiso de Mission Vende y el cobro se realiza recién al confirmar el medio de pago.'
+          }
+          confirmLabel={isUsd ? 'Continuar al acuerdo' : 'Confirmar'}
           cancelLabel="Cancelar"
           summary={{
             title: product.title,

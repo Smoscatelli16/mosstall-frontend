@@ -1,4 +1,6 @@
-// src/app/checkout/[productId]/types.ts
+// app/checkout/[productId]/types.ts
+import type { CurrencyCode } from '../../../lib/currency';
+
 export type PaymentGateway = 'MERCADO_PAGO' | 'BIND';
 
 export type DeliveryType = 'PICKUP' | 'SHIPPING';
@@ -13,6 +15,7 @@ export type CheckoutData = {
   id: string;
   title: string;
   price: number;
+  currency?: CurrencyCode;
   image?: string;
   sellerName: string;
   storeId?: string;
@@ -43,7 +46,6 @@ export type BindTransferData = {
 export const round2 = (value: number): number =>
   Math.round((value + Number.EPSILON) * 100) / 100;
 
-// Misma regla matemática del backend (Brief #060) para vista inmediata antes de cotizar
 export const calculateLocalBreakdown = (
   productPrice: number,
   shippingCost: number,
@@ -84,7 +86,6 @@ export const calculateLocalBreakdown = (
   };
 };
 
-// Formateador monetario estricto a 2 decimales (Task 56B.4)
 export const formatARS = (amount: number): string =>
   new Intl.NumberFormat('es-AR', {
     minimumFractionDigits: 2,

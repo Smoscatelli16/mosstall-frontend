@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
+import Link from 'next/link';
 import {
   BindTransferData,
   CheckoutBreakdown,
@@ -23,6 +24,7 @@ import {
   fetchCurrentUserProfile,
   getAccessToken,
 } from '../../../lib/authSession';
+import { formatProductPrice, normalizeCurrencyCode } from '../../../lib/currency';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -69,7 +71,6 @@ export default function CheckoutPage() {
     const fetchCheckoutData = async () => {
       const token = getAccessToken();
 
-      // Guarda de perfil operativo completo en Checkout (Task 61B.1)
       if (token) {
         const me = await fetchCurrentUserProfile(false);
         if (me && me.isProfileComplete === false) {
@@ -84,12 +85,14 @@ export default function CheckoutPage() {
 
         if (prodRes.ok) {
           const product = await prodRes.json();
-          const mpConnected = Boolean(product.store?.isMpConnected);
+          const currency = normalizeCurrencyCode(product.currency);
+          const mpConnected = currency === 'ARS' && Boolean(product.store?.isMpConnected);
           currentData = {
             type: 'PRODUCT',
             id: product.id,
             title: product.title,
             price: product.price,
+            currency,
             image: product.images[0],
             sellerName: product.store?.name || product.creator?.name || 'Tienda Oficial',
             storeId: product.storeId,
@@ -113,6 +116,7 @@ export default function CheckoutPage() {
               id: tx.id,
               title: tx.product?.title || 'Acuerdo de Mercado Inverso',
               price: Number(tx.targetNetAmount || tx.amount),
+              currency: normalizeCurrencyCode(tx.product?.currency),
               sellerName: 'Acuerdo Privado',
               storeId: tx.product?.storeId,
               isMpConnected: false,
@@ -136,8 +140,10 @@ export default function CheckoutPage() {
     void fetchCheckoutData();
   }, [genericId, router]);
 
+  const isUsdCheckout = checkoutData?.currency === 'USD';
+
   useEffect(() => {
-    if (!checkoutData || checkoutData.type !== 'PRODUCT') return;
+    if (!checkoutData || checkoutData.type !== 'PRODUCT' || isUsdCheckout) return;
     if (!getAccessToken()) return;
 
     const currentShipping = deliveryType === 'SHIPPING' ? shippingCost : 0;
@@ -174,7 +180,7 @@ export default function CheckoutPage() {
     };
 
     void syncQuote();
-  }, [checkoutData, deliveryType, shippingCost, gateway]);
+  }, [checkoutData, deliveryType, shippingCost, gateway, isUsdCheckout]);
 
   const handleQuoteReady = useCallback(
     (payload: {
@@ -208,7 +214,7 @@ export default function CheckoutPage() {
   }, []);
 
   const handleGatewayChange = (newGateway: PaymentGateway) => {
-    if (newGateway === 'MERCADO_PAGO' && !isMpSplitEnabled) {
+    if (newGateway === 'MERCADO_PAGO' && (!isMpSplitEnabled || isUsdCheckout)) {
       return;
     }
     setError(null);
@@ -229,10 +235,11 @@ export default function CheckoutPage() {
     calculateLocalBreakdown(
       checkoutData?.price || 0,
       activeShippingCost,
-      gateway === 'MERCADO_PAGO'
+      gateway === 'MERCADO_PAGO' && !isUsdCheckout
     );
 
   const showInlineBrick =
+    !isUsdCheckout &&
     checkoutData?.type === 'PRODUCT' &&
     gateway === 'MERCADO_PAGO' &&
     isMpSplitEnabled &&
@@ -250,6 +257,53 @@ export default function CheckoutPage() {
   const handleBrickError = useCallback((message: string) => {
     setError(message);
   }, []);
+
+  // Flujo seguro para publicaciones en USD: acuerdo directo con el vendedor (Task 61C.1)
+  const handleStartUsdAgreement = async () => {
+    const token = getAccessToken();
+    if (!token) {
+      router.push('/login');
+      return;
+    }
+
+    const me = await fetchCurrentUserProfile(true);
+    if (me && me.isProfileComplete === false) {
+      router.push(`/onboarding/profile?next=${encodeURIComponent(`/checkout/${genericId}`)}`);
+      return;
+    }
+
+    setIsProcessing(true);
+    setError(null);
+    try {
+      const res = await authFetch(`${API_BASE}/transactions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(checkoutData?.type === 'PRODUCT'
+            ? { productId: checkoutData.id }
+            : { transactionId: checkoutData?.id }),
+          paymentGateway: 'BIND',
+          deliveryType: 'PICKUP',
+          shippingCost: 0,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'No se pudo iniciar el acuerdo con el vendedor.');
+      }
+
+      const txId = data.id || data.transaction?.id || data.transactionId;
+      if (txId) {
+        router.push(`/chat/${txId}`);
+      } else {
+        router.push('/dashboard');
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Error al iniciar el acuerdo con el vendedor.');
+      setIsProcessing(false);
+    }
+  };
 
   const handleConfirmOrder = async () => {
     const token = getAccessToken();
@@ -328,6 +382,75 @@ export default function CheckoutPage() {
   }
 
   if (!checkoutData) return null;
+
+  // Vista dedicada para operaciones en USD (Task 61C.1)
+  if (isUsdCheckout) {
+    return (
+      <main className="min-h-[calc(100vh-56px)] bg-slate-50 text-slate-900 py-8 px-4 font-sans flex items-center justify-center">
+        <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 max-w-lg w-full shadow-sm space-y-5">
+          <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
+            {checkoutData.image && (
+              <img
+                src={checkoutData.image}
+                alt={checkoutData.title}
+                className="h-16 w-16 rounded-2xl object-cover border border-slate-200 shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <span className="inline-block text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md mb-1">
+                Publicación en Dólares (USD)
+              </span>
+              <h1 className="text-lg font-black text-slate-900 truncate">{checkoutData.title}</h1>
+              <p className="text-xs text-slate-500 font-semibold">
+                Vendedor: {checkoutData.sellerName}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+              Precio publicado
+            </span>
+            <span className="text-2xl font-black text-[#1a237e]">
+              {formatProductPrice(checkoutData.price, 'USD')}
+            </span>
+          </div>
+
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-900 font-medium leading-relaxed">
+            Como Mercado Pago Argentina procesa cobros únicamente en pesos (ARS), esta operación en{' '}
+            <strong>dólares (U$S)</strong> se coordina por{' '}
+            <strong>acuerdo directo con el vendedor</strong> para evitar desfases cambiarios.
+          </div>
+
+          {error && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-[#d50000] text-xs font-bold text-center">
+              {error}
+            </div>
+          )}
+
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => void handleStartUsdAgreement()}
+              disabled={isProcessing}
+              className="w-full bg-[#1a237e] hover:bg-[#121858] disabled:opacity-50 text-white font-black py-3.5 rounded-xl text-sm shadow-md transition-colors"
+            >
+              {isProcessing
+                ? 'Abriendo canal de acuerdo...'
+                : '🤝 Acordar pago / Contactar al vendedor'}
+            </button>
+
+            <Link
+              href={`/product/${checkoutData.id}`}
+              className="block w-full text-center py-2.5 text-xs font-bold text-slate-500 hover:text-[#1a237e] transition-colors"
+            >
+              ← Volver a la publicación
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   if (brickSuccessState) {
     return (

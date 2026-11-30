@@ -1,5 +1,6 @@
-// src/app/components/ProductCard.tsx
+// components/ProductCard.tsx
 import Link from 'next/link';
+import { CurrencyCode, formatProductPrice } from '../lib/currency';
 
 type ProductCreator = { name: string | null };
 type ProductStore = {
@@ -16,6 +17,7 @@ type Product = {
   title: string;
   description: string;
   price: number;
+  currency?: CurrencyCode;
   createdAt: string;
   store?: ProductStore | null;
   creator?: ProductCreator | null;
@@ -33,16 +35,17 @@ export default function ProductCard({ product }: { product: Product }) {
   const showPrice = product.price > 0;
   const isService = product.type === 'SERVICIO';
 
-  let priceDisplay;
+  let priceDisplay: string;
   if (showPrice) {
-    priceDisplay = `$${product.price.toLocaleString('es-AR')}`;
+    priceDisplay = formatProductPrice(product.price, product.currency);
   } else if (isService) {
-    priceDisplay = "A Cotizar";
+    priceDisplay = 'A Cotizar';
   } else {
-    priceDisplay = "GRATIS";
+    priceDisplay = 'GRATIS';
   }
 
-  const typeIcon = product.type === 'SERVICIO' ? '🛠️' : product.type === 'INFOPRODUCTO' ? '📂' : '📦';
+  const typeIcon =
+    product.type === 'SERVICIO' ? '🛠️' : product.type === 'INFOPRODUCTO' ? '📂' : '📦';
   const hasVehicleSpecs = product.brand || product.model || product.year;
   const mainImage = product.images && product.images.length > 0 ? product.images[0] : null;
   const sellerDisplayName = product.store?.name || product.creator?.name || 'Tienda Oficial';
@@ -70,12 +73,22 @@ export default function ProductCard({ product }: { product: Product }) {
             NUEVO
           </span>
         )}
+
+        {product.currency === 'USD' && showPrice && (
+          <span className="absolute top-2.5 right-2.5 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md shadow-xs z-10">
+            USD
+          </span>
+        )}
       </div>
 
       {/* Información del Producto */}
       <div className="p-4 flex flex-col grow">
         <div className="mb-1.5">
-          <span className={`text-2xl font-black tracking-tight ${showPrice ? 'text-[#1a237e]' : 'text-slate-900'}`}>
+          <span
+            className={`text-xl sm:text-2xl font-black tracking-tight ${
+              showPrice ? 'text-[#1a237e]' : 'text-slate-900'
+            }`}
+          >
             {priceDisplay}
           </span>
         </div>
