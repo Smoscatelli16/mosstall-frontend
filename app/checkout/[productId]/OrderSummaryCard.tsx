@@ -1,17 +1,14 @@
-// app/checkout/[productId]/OrderSummaryCard.tsx
+// src/app/checkout/[productId]/OrderSummaryCard.tsx
 "use client";
 
-import { CheckoutData, DeliveryType, PaymentGateway, formatARS } from './types';
+import { CheckoutBreakdown, CheckoutData, DeliveryType, PaymentGateway, formatARS } from './types';
 
 interface OrderSummaryCardProps {
   checkoutData: CheckoutData;
   deliveryType: DeliveryType;
   gateway: PaymentGateway;
-  shippingCost: number;
-  subtotalProducts: number;
-  fideicomisoFee: number;
-  mercadoPagoFee: number;
-  totalToPay: number;
+  breakdown: CheckoutBreakdown;
+  showInlineBrick: boolean;
   isProcessing: boolean;
   onConfirmOrder: () => void;
 }
@@ -20,11 +17,8 @@ export default function OrderSummaryCard({
   checkoutData,
   deliveryType,
   gateway,
-  shippingCost,
-  subtotalProducts,
-  fideicomisoFee,
-  mercadoPagoFee,
-  totalToPay,
+  breakdown,
+  showInlineBrick,
   isProcessing,
   onConfirmOrder,
 }: OrderSummaryCardProps) {
@@ -64,29 +58,40 @@ export default function OrderSummaryCard({
           </div>
         </div>
 
-        {/* Desglose Financiero Exacto */}
+        {/* Desglose Financiero Oficial (Brief #060) */}
         <div className="space-y-2.5 mb-4 text-xs sm:text-sm border-t border-slate-100 pt-3.5">
           <div className="flex justify-between text-slate-700">
             <span>Subtotal (Producto)</span>
-            <span className="font-semibold">${formatARS(subtotalProducts)}</span>
+            <span className="font-semibold">${formatARS(breakdown.productPrice)}</span>
           </div>
 
-          {deliveryType === 'SHIPPING' && (
-            <div className="flex justify-between text-[#1a237e] font-semibold">
-              <span>Envío Neo Mandados</span>
-              <span>+ ${formatARS(shippingCost)}</span>
-            </div>
-          )}
-
-          <div className="flex justify-between text-slate-600">
-            <span>Cargo de Fideicomiso (5%)</span>
-            <span className="font-semibold">+ ${formatARS(fideicomisoFee)}</span>
+          <div className="flex justify-between text-slate-700">
+            <span>{deliveryType === 'SHIPPING' ? 'Envío (Neo Mandados)' : 'Retiro en Local'}</span>
+            {deliveryType === 'SHIPPING' ? (
+              <span className="font-semibold text-[#1a237e]">
+                + ${formatARS(breakdown.shippingCost)}
+              </span>
+            ) : (
+              <span className="font-bold text-emerald-700">Gratis</span>
+            )}
           </div>
 
-          {gateway === 'MERCADO_PAGO' && (
+          <div className="flex justify-between items-center text-slate-600">
+            <span>Cargo de servicio (5%)</span>
+            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+              A cargo del vendedor
+            </span>
+          </div>
+
+          <div className="flex justify-between text-slate-700">
+            <span>Impuesto sobre cargo de servicio</span>
+            <span className="font-semibold">+ ${formatARS(breakdown.buyerServiceTax)}</span>
+          </div>
+
+          {gateway === 'MERCADO_PAGO' && breakdown.gatewayFinancialFee > 0 && (
             <div className="flex justify-between text-[#d50000] border-t border-slate-100 pt-2.5">
-              <span>Cargos Mercado Pago</span>
-              <span className="font-semibold">+ ${formatARS(mercadoPagoFee)}</span>
+              <span>Costo financiero de pasarela</span>
+              <span className="font-semibold">+ ${formatARS(breakdown.gatewayFinancialFee)}</span>
             </div>
           )}
         </div>
@@ -96,17 +101,23 @@ export default function OrderSummaryCard({
             Total a Pagar
           </span>
           <span className="text-3xl font-black text-[#1a237e] tracking-tight">
-            ${formatARS(totalToPay)}
+            ${formatARS(breakdown.buyerTotal)}
           </span>
         </div>
 
-        <button
-          onClick={onConfirmOrder}
-          disabled={isProcessing || (deliveryType === 'SHIPPING' && shippingCost === 0)}
-          className="w-full bg-[#1a237e] hover:bg-[#121858] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-black py-3 rounded-xl text-base shadow-md shadow-[#1a237e]/20 disabled:shadow-none transition-all active:scale-[0.98]"
-        >
-          {isProcessing ? 'Procesando...' : 'Confirmar y Pagar'}
-        </button>
+        {showInlineBrick ? (
+          <div className="w-full bg-blue-50 border border-blue-200 text-[#1a237e] rounded-xl px-4 py-3 text-xs font-bold text-center">
+            Completá los datos y confirmá el pago en el formulario de Mercado Pago
+          </div>
+        ) : (
+          <button
+            onClick={onConfirmOrder}
+            disabled={isProcessing || (deliveryType === 'SHIPPING' && breakdown.shippingCost === 0)}
+            className="w-full bg-[#1a237e] hover:bg-[#121858] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-black py-3 rounded-xl text-base shadow-md shadow-[#1a237e]/20 disabled:shadow-none transition-all active:scale-[0.98]"
+          >
+            {isProcessing ? 'Procesando...' : 'Confirmar y Pagar'}
+          </button>
+        )}
       </div>
     </div>
   );

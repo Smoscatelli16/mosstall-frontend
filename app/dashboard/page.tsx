@@ -33,6 +33,8 @@ export default function DashboardPage() {
 
   const [activeTab, setActiveTab] = useState<'compras' | 'ventas' | 'publicaciones' | 'pedidos' | 'preguntas' | 'mensajes' | 'tiendas'>('compras');
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [linkingStoreId, setLinkingStoreId] = useState<string | null>(null);
+  const [oauthNotice, setOauthNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Estados de Modales manuales
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
@@ -132,6 +134,53 @@ export default function DashboardPage() {
     };
     loadAllData();
   }, [fetchDashboard, fetchMyProducts, fetchMyNeeds, fetchMyStores]);
+
+  // BRIEF #060 (Task 60.1): Lectura de retorno OAuth de Mercado Pago
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const mpOauthStatus = params.get('mp_oauth');
+    if (mpOauthStatus === 'connected') {
+      setOauthNotice({
+        type: 'success',
+        text: 'Tu cuenta de Mercado Pago quedó vinculada correctamente para cobros con Split automático.',
+      });
+      setActiveTab('tiendas');
+      void fetchMyStores();
+    } else if (mpOauthStatus === 'error') {
+      setOauthNotice({
+        type: 'error',
+        text: 'No pudimos completar la vinculación con Mercado Pago. Intentá nuevamente.',
+      });
+      setActiveTab('tiendas');
+    }
+  }, [fetchMyStores]);
+
+  const handleLinkMercadoPago = async (storeId: string) => {
+    const token = localStorage.getItem('token');
+    if (!token) {
+      router.push('/login');
+      return;
+    }
+
+    setLinkingStoreId(storeId);
+    try {
+      const res = await fetch(
+        `https://mosstall-desa-production.up.railway.app/api/mercadopago/oauth/url?storeId=${encodeURIComponent(storeId)}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const result = await res.json();
+      if (!res.ok || !result.url) {
+        throw new Error(result.error || 'No se pudo generar el enlace de vinculación.');
+      }
+      window.location.href = result.url;
+    } catch (err: any) {
+      alert(`Error vinculando Mercado Pago: ${err.message}`);
+      setLinkingStoreId(null);
+    }
+  };
 
   const handleCardClick = (transactionId: string) => {
     router.push(`/chat/${transactionId}`);
@@ -404,7 +453,6 @@ export default function DashboardPage() {
             <p className="text-gray-500 font-medium mt-1">Gestiona tus operaciones y métricas financieras</p>
           </div>
           <div className="flex flex-wrap gap-2">
-              {/* Botón de Exportar Métricas (Task 8.3) */}
               <button onClick={handleExportCSV} className="bg-green-600 hover:bg-green-700 text-white px-5 py-2.5 rounded-full font-bold transition-all shadow-md hover:-translate-y-0.5 text-sm">
                 📊 Exportar Reporte
               </button>
@@ -417,6 +465,24 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {oauthNotice && (
+          <div
+            className={`mb-6 p-4 rounded-2xl border text-sm font-bold flex items-center justify-between gap-3 ${
+              oauthNotice.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-[#d50000]'
+            }`}
+          >
+            <span>{oauthNotice.text}</span>
+            <button
+              onClick={() => setOauthNotice(null)}
+              className="text-xs opacity-70 hover:opacity-100 font-black"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         <FinancialHUD metrics={data.metrics} />
 
         <div className="flex border-b border-gray-200 mb-6 overflow-x-auto scrollbar-hide">
@@ -424,7 +490,6 @@ export default function DashboardPage() {
             🛍️ Mis Compras ({data.orders.purchases.length})
           </button>
           
-          {/* BRIEF #042: Filtro UI de Roles */}
           {hasCommercialProfile && (
             <>
               <button onClick={() => setActiveTab('ventas')} className={`pb-3 px-6 text-sm font-bold whitespace-nowrap border-b-[3px] transition-colors ${activeTab === 'ventas' ? 'text-[#1a237e] border-[#1a237e]' : 'text-gray-400 border-transparent hover:text-gray-700'}`}>
@@ -530,7 +595,9 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {myStores.map(store => (
+                    {myStores.map(store => {
+                      const isMpLinked = Boolean(store.isMpConnected || store.mpCollectorId);
+                      return (
                         <div key={store.id} className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
                             <div className={`absolute top-0 left-0 w-full h-1.5 ${
                                 store.type === 'PRODUCT_STORE' ? 'bg-[#1a237e]' : 
@@ -551,7 +618,7 @@ export default function DashboardPage() {
                                 </Link>
                             </div>
                             
-                            <div className="bg-slate-50 rounded-xl p-4 mb-4 border border-gray-100 flex flex-col gap-1">
+                            <div className="bg-slate-50 rounded-xl p-4 mb-3 border border-gray-100 flex flex-col gap-1">
                                 <p className="text-[10px] font-black text-gray-400 uppercase tracking-wider">Datos de Cobro Recaudación</p>
                                 <div className="flex items-center gap-2">
                                     <span className="text-lg">🏦</span>
@@ -561,12 +628,47 @@ export default function DashboardPage() {
                                 </div>
                             </div>
 
+                            {/* Task 60.1: Vinculación OAuth Mercado Pago Marketplace Split */}
+                            <div className="bg-slate-50 rounded-xl p-4 mb-4 border border-gray-100 space-y-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-wider">
+                                      Cobro con Tarjeta / Mercado Pago
+                                    </p>
+                                    <span
+                                      className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                                        isMpLinked
+                                          ? 'bg-emerald-100 text-emerald-700'
+                                          : 'bg-amber-100 text-amber-800'
+                                      }`}
+                                    >
+                                      {isMpLinked ? 'Vinculada ✓' : 'Pendiente'}
+                                    </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleLinkMercadoPago(store.id)}
+                                  disabled={linkingStoreId === store.id}
+                                  className={`w-full py-2.5 px-3 rounded-xl text-xs font-black transition-colors ${
+                                    isMpLinked
+                                      ? 'bg-white border border-slate-200 text-slate-700 hover:border-[#1a237e] hover:text-[#1a237e]'
+                                      : 'bg-[#1a237e] hover:bg-[#121858] text-white shadow-sm'
+                                  }`}
+                                >
+                                  {linkingStoreId === store.id
+                                    ? 'Redirigiendo a Mercado Pago...'
+                                    : isMpLinked
+                                      ? '↻ Re-vincular cuenta de Mercado Pago'
+                                      : '🔗 Vincular cuenta de Mercado Pago para cobros'}
+                                </button>
+                            </div>
+
                             <div className="flex justify-between items-center text-xs font-bold text-gray-400 border-t border-gray-50 pt-3">
                                 <span>Creada el: {new Date(store.createdAt).toLocaleDateString()}</span>
                                 <span className="text-green-600 bg-green-50 px-2 py-1 rounded-md">Perfil Activo</span>
                             </div>
                         </div>
-                    ))}
+                      );
+                    })}
                 </div>
             </div>
           )}
@@ -588,7 +690,7 @@ export default function DashboardPage() {
       {isReviewModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
             <div className="bg-white border border-gray-100 p-8 rounded-[2rem] w-full max-w-md shadow-2xl relative animate-in fade-in zoom-in duration-200">
-                <button onClick={() => setIsReviewModalOpen(false)} className="absolute top-5 right-5 text-gray-400 hover:text-[#d50000] font-black text-xl">&times;</button>
+                <button onClick={() => setIsReviewModalOpen(false)} className="absolute top-5 right-5 text-gray-400 hover:text-[#d50000] font-black text-xl">×</button>
                 <h2 className="text-2xl font-black mb-2 text-center text-gray-900">Calificar Experiencia</h2>
                 <div className="flex justify-center gap-2 mb-6 mt-4">
                     {[1, 2, 3, 4, 5].map((star) => (
@@ -609,7 +711,7 @@ export default function DashboardPage() {
       {isPosModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
             <div className="bg-white border border-gray-100 p-8 rounded-[2rem] w-full max-w-md shadow-2xl relative animate-in fade-in zoom-in duration-200">
-                <button onClick={() => setIsPosModalOpen(false)} className="absolute top-5 right-5 text-gray-400 hover:text-[#d50000] font-black text-xl">&times;</button>
+                <button onClick={() => setIsPosModalOpen(false)} className="absolute top-5 right-5 text-gray-400 hover:text-[#d50000] font-black text-xl">×</button>
                 <div className="text-center mb-6">
                     <h2 className="text-2xl font-black text-gray-900 mb-1">POS Digital 💲</h2>
                     <p className="text-sm font-medium text-gray-500">Genera un cobro presencial</p>
