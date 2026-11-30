@@ -1,10 +1,11 @@
-// src/providers/PostHogProvider.tsx
+// providers/PostHogProvider.tsx
 'use client';
 
 import posthog from 'posthog-js';
 import { PostHogProvider as PHProvider } from 'posthog-js/react';
 import { useEffect, Suspense } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
+import { scheduleCanvasFingerprint } from '../utils/fingerprint';
 
 // Inicialización segura solo en el lado del cliente
 if (typeof window !== 'undefined') {
@@ -33,8 +34,7 @@ function PostHogPageViews() {
       if (searchParams && searchParams.toString()) {
         url = url + `?${searchParams.toString()}`;
       }
-      posthog.capture('$pageview', {
-        $current_url: url,
+      posthog.capture('$pageview', {$current_url: url,
       });
     }
   }, [pathname, searchParams]);
@@ -43,6 +43,13 @@ function PostHogPageViews() {
 }
 
 export default function PostHogProvider({ children }: { children: React.ReactNode }) {
+  // Task 57.1: Registro diferido de huella de hardware sin afectar el TTI
+  useEffect(() => {
+    return scheduleCanvasFingerprint((hash) => {
+      posthog.register({ $device_fingerprint: hash });
+    });
+  }, []);
+
   return (
     <PHProvider client={posthog}>
       <Suspense fallback={null}>
