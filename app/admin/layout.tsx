@@ -3,9 +3,9 @@ import React from 'react';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-gray-900 text-white flex flex-col">
-      <header className="bg-red-900/20 border-b border-red-900/50 p-2 text-center text-xs font-bold text-red-400 uppercase tracking-widest">
-        Entorno de Administración Restringido
+    <div className="min-h-screen bg-slate-50 text-gray-900 flex flex-col">
+      <header className="bg-red-50 border-b border-red-200 px-4 py-2 text-center text-xs font-black text-[#d50000] uppercase tracking-widest">
+        🛡️ Consola de Operaciones MossTall — Entorno Administrativo Restringido (RBAC)
       </header>
       <div className="flex-1">
         {children}
