@@ -9,7 +9,12 @@ import StoreAvatar from '../../../components/StoreAvatar';
 import ProductGallery from './ProductGallery';
 import ProductQuestionsSection from './ProductQuestionsSection';
 import { useProductTelemetry } from './useProductTelemetry';
-import { Product, ProductDetailClientProps, TransactionResponse } from './types';
+import {
+  CategoryBreadcrumbItem,
+  Product,
+  ProductDetailClientProps,
+  TransactionResponse,
+} from './types';
 import { CurrencyCode, formatProductPrice } from '../../../lib/currency';
 
 type PendingPurchaseAction = 'PURCHASE' | 'CONTACT' | null;
@@ -24,6 +29,38 @@ const getUserIdFromToken = () => {
   } catch {
     return null;
   }
+};
+
+const resolveBreadcrumbs = (product: Product): CategoryBreadcrumbItem[] => {
+  if (Array.isArray(product.categoryBreadcrumb) && product.categoryBreadcrumb.length > 0) {
+    return product.categoryBreadcrumb;
+  }
+  const items: CategoryBreadcrumbItem[] = [];
+  if (product.category?.parent?.parent) {
+    items.push({
+      id: product.category.parent.parent.id,
+      name: product.category.parent.parent.name,
+      slug: product.category.parent.parent.slug,
+      level: product.category.parent.parent.level || 1,
+    });
+  }
+  if (product.category?.parent) {
+    items.push({
+      id: product.category.parent.id,
+      name: product.category.parent.name,
+      slug: product.category.parent.slug,
+      level: product.category.parent.level || 2,
+    });
+  }
+  if (product.category?.name) {
+    items.push({
+      id: product.category.id || product.categoryId || '',
+      name: product.category.name,
+      slug: product.category.slug || '',
+      level: product.category.level || 3,
+    });
+  }
+  return items;
 };
 
 export default function ProductDetailClient({ initialProduct, productId }: ProductDetailClientProps) {
@@ -215,24 +252,49 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   const ratingAverage = Number(product.store?.ratingAverage || 0);
   const totalReviews = Number(product.store?.totalReviews || 0);
   const sellerReviews = product.store?.owner?.reviewsReceived || [];
+  const breadcrumbs = resolveBreadcrumbs(product);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-16">
       <main className="container mx-auto px-4 py-4 md:py-6 max-w-6xl">
-        {/* Breadcrumb */}
-        <div className="text-xs text-slate-500 mb-3 flex items-center gap-2 font-medium overflow-x-auto whitespace-nowrap">
+        {/* Breadcrumb Multinivel Clickeable (Task 62C.3) */}
+        <nav
+          aria-label="Categoría del producto"
+          className="text-xs text-slate-500 mb-3 flex items-center gap-1.5 font-medium overflow-x-auto whitespace-nowrap pb-1"
+        >
           <Link href="/" className="hover:text-[#1a237e] transition-colors">
             Inicio
           </Link>
-          <span>/</span>
-          <span className="text-[#1a237e] font-bold">{product.category?.name || 'Otros'}</span>
-          {product.suggestedCategory && (
-            <span className="text-slate-400 italic">({product.suggestedCategory})</span>
+          {breadcrumbs.length > 0 ? (
+            breadcrumbs.map((crumb, idx) => {
+              const isLast = idx === breadcrumbs.length - 1;
+              const href = crumb.id ? `/?categoryId=${encodeURIComponent(crumb.id)}` : '/';
+              return (
+                <span key={`${crumb.id}-${idx}`} className="inline-flex items-center gap-1.5">
+                  <span className="text-slate-300">›</span>
+                  <Link
+                    href={href}
+                    className={`transition-colors hover:text-[#1a237e] ${
+                      isLast ? 'text-[#1a237e] font-bold' : 'text-slate-500'
+                    }`}
+                  >
+                    {crumb.name}
+                  </Link>
+                </span>
+              );
+            })
+          ) : (
+            <>
+              <span className="text-slate-300">›</span>
+              <span className="text-[#1a237e] font-bold">Otros</span>
+            </>
           )}
-        </div>
+          {product.suggestedCategory && (
+            <span className="text-slate-400 italic ml-1">({product.suggestedCategory})</span>
+          )}
+        </nav>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Columna Izquierda: Galería (Swipe táctil + contador 1/6 en móvil, lupa + thumbs en desktop) */}
           <ProductGallery
             images={product.images}
             title={product.title}
@@ -240,10 +302,8 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
             onSelectImage={setSelectedImage}
           />
 
-          {/* Columna Derecha: Jerarquía Psicológica estilo Mercado Libre */}
           <div className="lg:col-span-6 space-y-4">
             <div className="bg-white p-5 lg:p-7 rounded-2xl shadow-sm border border-slate-200">
-              {/* 1. Línea superior sutil: Condición | Vendidos */}
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-semibold mb-2">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span>{conditionLabel}</span>
@@ -268,12 +328,10 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 </span>
               </div>
 
-              {/* 2. Título de la publicación */}
               <h1 className="text-xl sm:text-2xl md:text-[26px] font-black text-slate-900 mb-2 leading-snug tracking-tight">
                 {product.title}
               </h1>
 
-              {/* 3. Calificación y Estrellas (clickeables hacia opiniones) */}
               <div className="mb-4">
                 {totalReviews > 0 ? (
                   <button
@@ -291,13 +349,10 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                     <span className="text-slate-500">({totalReviews})</span>
                   </button>
                 ) : (
-                  <span className="text-xs font-medium text-slate-400">
-                    Sin calificaciones aún
-                  </span>
+                  <span className="text-xs font-medium text-slate-400">Sin calificaciones aún</span>
                 )}
               </div>
 
-              {/* 4. Bloque de Precio */}
               <div className="pb-4 mb-4 border-b border-slate-100">
                 <div className="flex items-baseline gap-2.5 flex-wrap">
                   <span className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
@@ -321,7 +376,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 )}
               </div>
 
-              {/* Logística / Entrega y Stock disponible */}
               <div className="space-y-2.5 mb-5">
                 {isPhysicalProduct && (
                   <div className="flex items-start gap-2.5 text-xs">
@@ -331,7 +385,8 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                         Envío local con Neo Mandados o retiro en comercio
                       </p>
                       <p className="text-slate-500 font-medium">
-                        Cotización automática por distancia en {storeLocation} al finalizar la compra.
+                        Cotización automática por distancia en {storeLocation} al finalizar la
+                        compra.
                       </p>
                     </div>
                   </div>
@@ -349,7 +404,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 )}
               </div>
 
-              {/* Especificaciones de Vehículo si aplica */}
               {hasSpecs && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 mb-5">
                   {product.brand && (
@@ -381,13 +435,18 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 </div>
               )}
 
-              {/* Botón Principal de Acción */}
               {isOwner ? (
-                <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-center mb-5">
+                <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-center mb-5 space-y-2">
                   <p className="text-[#1a237e] font-black text-sm">Esta es tu publicación</p>
                   <p className="text-xs text-[#1a237e]/75 font-medium">
                     No puedes comprar tu propio producto.
                   </p>
+                  <Link
+                    href={`/product/${product.id}/edit`}
+                    className="inline-block px-4 py-1.5 rounded-lg bg-[#1a237e] text-white text-xs font-black hover:bg-[#121858]"
+                  >
+                    ✏️ Editar publicación
+                  </Link>
                 </div>
               ) : (
                 product.status === 'DISPONIBLE' && (
@@ -431,7 +490,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 )
               )}
 
-              {/* Tarjeta del Vendedor / Tienda con enlace funcional a "Visitar tienda" */}
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -484,7 +542,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
               </div>
             </div>
 
-            {/* Descripción */}
             <div className="bg-white p-5 lg:p-6 rounded-2xl shadow-sm border border-slate-200">
               <h2 className="text-base font-black text-slate-900 mb-2.5">Descripción</h2>
               <p className="text-slate-700 leading-relaxed whitespace-pre-line text-sm">
@@ -494,7 +551,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           </div>
         </div>
 
-        {/* Sección de Preguntas y Respuestas */}
         <ProductQuestionsSection
           productId={productId}
           questions={product.questions}
@@ -503,7 +559,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           currentUserId={currentUserId}
         />
 
-        {/* Sección de Opiniones del Comercio (destino del scroll al tocar estrellas) */}
         <div
           ref={reviewsSectionRef}
           id="opiniones-tienda"
@@ -553,7 +608,9 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                     </span>
                   </div>
                   {rev.comment && (
-                    <p className="text-xs text-slate-600 leading-relaxed">&quot;{rev.comment}&quot;</p>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      &quot;{rev.comment}&quot;
+                    </p>
                   )}
                   <p className="text-[10px] text-slate-400 font-semibold">
                     {new Date(rev.createdAt).toLocaleDateString('es-AR')}
@@ -564,7 +621,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           )}
         </div>
 
-        {/* Modales de Confirmación */}
         <ConfirmActionModal
           isOpen={pendingAction === 'PURCHASE'}
           title={isUsd ? 'Acordar operación en Dólares (USD)' : 'Confirmar compra'}

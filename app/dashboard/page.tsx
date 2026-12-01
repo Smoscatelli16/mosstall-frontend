@@ -1,15 +1,17 @@
 // app/dashboard/page.tsx
 "use client";
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import FinancialHUD from './components/FinancialHUD';
 import OrderList from './components/OrderList';
 import InventoryList from './components/InventoryList';
 import NotificationList from './components/NotificationList';
+import NeedsTab from './components/NeedsTab';
+import StoresTab from './components/StoresTab';
+import DashboardModals from './components/DashboardModals';
 import MandatoryReviewModal from '../../components/MandatoryReviewModal';
-import StoreAvatar from '../../components/StoreAvatar';
 import { useToast } from '../../components/ui/ToastProvider';
 import { API_BASE, authFetch, getAccessToken, getStoredUser } from '../../lib/authSession';
 
@@ -17,6 +19,40 @@ type DashboardData = {
   metrics: { retained: number; released: number };
   orders: { purchases: any[]; sales: any[] };
   notifications: { pendingQuestions: any[]; answersReceived: any[]; pendingReviews: any[] };
+};
+
+type DashboardTab =
+  | 'compras'
+  | 'ventas'
+  | 'publicaciones'
+  | 'pedidos'
+  | 'preguntas'
+  | 'mensajes'
+  | 'tiendas';
+
+type DashboardCacheSnapshot = {
+  data: DashboardData | null;
+  myProducts: any[];
+  myNeeds: any[];
+  chats: any[];
+  myStores: any[];
+};
+
+const getDashboardCacheKey = (uid: string) => `mv_dashboard_snapshot_${uid}`;
+
+const resolveCurrentUserId = (token: string): string | null => {
+  const stored = getStoredUser();
+  if (stored?.id) return stored.id;
+  try {
+    const parts = token.split('.');
+    if (parts.length === 3) {
+      const payload = JSON.parse(atob(parts[1]));
+      return payload.userId || null;
+    }
+  } catch {
+    // Ignorar error de decodificación
+  }
+  return null;
 };
 
 export default function DashboardPage() {
@@ -32,17 +68,16 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const userIdRef = useRef<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<
-    'compras' | 'ventas' | 'publicaciones' | 'pedidos' | 'preguntas' | 'mensajes' | 'tiendas'
-  >('compras');
+  const [activeTab, setActiveTab] = useState<DashboardTab>('compras');
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [linkingStoreId, setLinkingStoreId] = useState<string | null>(null);
   const [oauthNotice, setOauthNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
 
-  // Modales propios (reemplazan window.alert, window.confirm y window.prompt)
+  // Estados de modales corporativos
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
   const [reviewTxId, setReviewTxId] = useState<string | null>(null);
   const [reviewProductTitle, setReviewProductTitle] = useState('');
@@ -63,6 +98,21 @@ export default function DashboardPage() {
   const [stockTargetProduct, setStockTargetProduct] = useState<any | null>(null);
   const [stockInputValue, setStockInputValue] = useState('1');
 
+  const persistSnapshot = useCallback((patch: Partial<DashboardCacheSnapshot>) => {
+    const uid = userIdRef.current;
+    if (!uid || typeof window === 'undefined') return;
+    try {
+      const key = getDashboardCacheKey(uid);
+      const raw = sessionStorage.getItem(key);
+      const prev: DashboardCacheSnapshot = raw
+        ? JSON.parse(raw)
+        : { data: null, myProducts: [], myNeeds: [], chats: [], myStores: [] };
+      sessionStorage.setItem(key, JSON.stringify({ ...prev, ...patch }));
+    } catch {
+      // Ignorar cuotas de almacenamiento
+    }
+  }, []);
+
   const fetchDashboard = useCallback(async () => {
     const token = getAccessToken();
     if (!token) {
@@ -71,21 +121,7 @@ export default function DashboardPage() {
     }
 
     try {
-      const stored = getStoredUser();
-      if (stored?.id) {
-        setCurrentUserId(stored.id);
-      } else {
-        const parts = token.split('.');
-        if (parts.length === 3) {
-          const payload = JSON.parse(atob(parts[1]));
-          setCurrentUserId(payload.userId || null);
-        }
-      }
-
-      const [response, chatRes] = await Promise.all([
-        authFetch(`${API_BASE}/user/dashboard`),
-        authFetch(`${API_BASE}/chat/inbox`, {}, { redirectOnAuthFailure: false }),
-      ]);
+      const response = await authFetch(`${API_BASE}/user/dashboard`);
 
       if (!response.ok) {
         if (response.status === 401) return;
@@ -93,52 +129,128 @@ export default function DashboardPage() {
         throw new Error(errorData.error || `Fallo del servidor (HTTP ${response.status}).`);
       }
 
-      const dashboardData = await response.json();
+      const dashboardData: DashboardData = await response.json();
       setData(dashboardData);
-
-      if (chatRes.ok) {
-        setChats(await chatRes.json());
-      }
+      setError('');
+      persistSnapshot({ data: dashboardData });
     } catch (err: any) {
       setError(err.message);
     }
-  }, [router]);
+  }, [router, persistSnapshot]);
+
+  const fetchChats = useCallback(async () => {
+    try {
+      const chatRes = await authFetch(
+        `${API_BASE}/chat/inbox`,
+        {},
+        { redirectOnAuthFailure: false }
+      );
+      if (chatRes.ok) {
+        const list = await chatRes.json();
+        setChats(list);
+        persistSnapshot({ chats: list });
+      }
+    } catch (err) {
+      console.error('Error cargando mensajes', err);
+    }
+  }, [persistSnapshot]);
 
   const fetchMyProducts = useCallback(async () => {
     try {
-      const response = await authFetch(`${API_BASE}/user/products`, {}, { redirectOnAuthFailure: false });
-      if (response.ok) setMyProducts(await response.json());
+      const response = await authFetch(
+        `${API_BASE}/user/products`,
+        {},
+        { redirectOnAuthFailure: false }
+      );
+      if (response.ok) {
+        const list = await response.json();
+        setMyProducts(list);
+        persistSnapshot({ myProducts: list });
+      }
     } catch (err) {
       console.error('Error cargando productos', err);
     }
-  }, []);
+  }, [persistSnapshot]);
 
   const fetchMyNeeds = useCallback(async () => {
     try {
-      const response = await authFetch(`${API_BASE}/user/needs`, {}, { redirectOnAuthFailure: false });
-      if (response.ok) setMyNeeds(await response.json());
+      const response = await authFetch(
+        `${API_BASE}/user/needs`,
+        {},
+        { redirectOnAuthFailure: false }
+      );
+      if (response.ok) {
+        const list = await response.json();
+        setMyNeeds(list);
+        persistSnapshot({ myNeeds: list });
+      }
     } catch (err) {
       console.error('Error cargando necesidades', err);
     }
-  }, []);
+  }, [persistSnapshot]);
 
   const fetchMyStores = useCallback(async () => {
     try {
-      const response = await authFetch(`${API_BASE}/user/stores`, {}, { redirectOnAuthFailure: false });
-      if (response.ok) setMyStores(await response.json());
+      const response = await authFetch(
+        `${API_BASE}/user/stores`,
+        {},
+        { redirectOnAuthFailure: false }
+      );
+      if (response.ok) {
+        const list = await response.json();
+        setMyStores(list);
+        persistSnapshot({ myStores: list });
+      }
     } catch (err) {
       console.error('Error cargando tiendas', err);
     }
-  }, []);
+  }, [persistSnapshot]);
 
   useEffect(() => {
-    const loadAllData = async () => {
-      setLoading(true);
-      await Promise.all([fetchDashboard(), fetchMyProducts(), fetchMyNeeds(), fetchMyStores()]);
+    const token = getAccessToken();
+    if (!token) {
+      router.push('/login');
+      return;
+    }
+
+    const uid = resolveCurrentUserId(token);
+    userIdRef.current = uid;
+    setCurrentUserId(uid);
+
+    let hydratedFromCache = false;
+    if (uid && typeof window !== 'undefined') {
+      try {
+        const cachedRaw = sessionStorage.getItem(getDashboardCacheKey(uid));
+        if (cachedRaw) {
+          const cached: DashboardCacheSnapshot = JSON.parse(cachedRaw);
+          if (cached.data) {
+            setData(cached.data);
+            setMyStores(Array.isArray(cached.myStores) ? cached.myStores : []);
+            setMyProducts(Array.isArray(cached.myProducts) ? cached.myProducts : []);
+            setMyNeeds(Array.isArray(cached.myNeeds) ? cached.myNeeds : []);
+            setChats(Array.isArray(cached.chats) ? cached.chats : []);
+            setLoading(false);
+            hydratedFromCache = true;
+          }
+        }
+      } catch {
+        // Ignorar cache corrupta
+      }
+    }
+
+    const loadProgressive = async () => {
+      if (!hydratedFromCache) setLoading(true);
+
+      // 1. Ruta crítica mínima para habilitar el panel (métricas, compras/ventas y tiendas)
+      await Promise.all([fetchDashboard(), fetchMyStores()]);
       setLoading(false);
+
+      // 2. Carga diferida en segundo plano para pestañas secundarias sin saturar la DB
+      void Promise.all([fetchChats(), fetchMyProducts(), fetchMyNeeds()]);
     };
-    void loadAllData();
-  }, [fetchDashboard, fetchMyProducts, fetchMyNeeds, fetchMyStores]);
+
+    void loadProgressive();
+  }, [router, fetchDashboard, fetchMyStores, fetchChats, fetchMyProducts, fetchMyNeeds]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -179,6 +291,16 @@ export default function DashboardPage() {
 
   const handleCardClick = (transactionId: string) => {
     router.push(`/chat/${transactionId}`);
+  };
+
+  const handleOrderListDelegatedClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button') || target.closest('a')) return;
+    const card = target.closest('[data-txid]');
+    if (card) {
+      const txId = card.getAttribute('data-txid');
+      if (txId) handleCardClick(txId);
+    }
   };
 
   const handleReleaseFunds = async (transactionId: string, e?: React.MouseEvent) => {
@@ -588,7 +710,6 @@ export default function DashboardPage() {
     (data.notifications.pendingQuestions?.length || 0) +
     (data.notifications.answersReceived?.length || 0);
   const totalUnreadMessages = chats.reduce((acc, chat) => acc + (chat._count?.messages || 0), 0);
-
   const hasCommercialProfile = myStores.length > 0;
 
   const orderActions = {
@@ -607,6 +728,13 @@ export default function DashboardPage() {
     onDelete: (id: string) => void handleDeleteProduct(id),
   };
 
+  const tabClass = (tab: DashboardTab) =>
+    `pb-3 px-6 text-sm font-bold whitespace-nowrap border-b-[3px] transition-colors ${
+      activeTab === tab
+        ? 'text-[#1a237e] border-[#1a237e]'
+        : 'text-gray-400 border-transparent hover:text-gray-700'
+    }`;
+
   return (
     <main className="min-h-screen bg-slate-50 text-gray-900 p-4 md:p-8 font-sans">
       <MandatoryReviewModal />
@@ -614,7 +742,9 @@ export default function DashboardPage() {
       <div className="container mx-auto max-w-5xl">
         <div className="flex flex-col md:flex-row justify-between items-center mb-8 gap-4">
           <div>
-            <h1 className="text-3xl font-black text-gray-900 tracking-tight">Mi Panel de Control</h1>
+            <h1 className="text-3xl font-black text-gray-900 tracking-tight">
+              Mi Panel de Control
+            </h1>
             <p className="text-gray-500 font-medium mt-1">
               Gestiona tus operaciones y métricas financieras
             </p>
@@ -663,76 +793,38 @@ export default function DashboardPage() {
 
         <FinancialHUD metrics={data.metrics} />
 
+        {/* Navegación por Pestañas */}
         <div className="flex border-b border-gray-200 mb-6 overflow-x-auto scrollbar-hide">
-          <button
-            type="button"
-            onClick={() => setActiveTab('compras')}
-            className={`pb-3 px-6 text-sm font-bold whitespace-nowrap border-b-[3px] transition-colors ${
-              activeTab === 'compras'
-                ? 'text-[#1a237e] border-[#1a237e]'
-                : 'text-gray-400 border-transparent hover:text-gray-700'
-            }`}
-          >
+          <button type="button" onClick={() => setActiveTab('compras')} className={tabClass('compras')}>
             🛍️ Mis Compras ({data.orders.purchases.length})
           </button>
 
           {hasCommercialProfile && (
             <>
-              <button
-                type="button"
-                onClick={() => setActiveTab('ventas')}
-                className={`pb-3 px-6 text-sm font-bold whitespace-nowrap border-b-[3px] transition-colors ${
-                  activeTab === 'ventas'
-                    ? 'text-[#1a237e] border-[#1a237e]'
-                    : 'text-gray-400 border-transparent hover:text-gray-700'
-                }`}
-              >
+              <button type="button" onClick={() => setActiveTab('ventas')} className={tabClass('ventas')}>
                 💰 Mis Ventas ({data.orders.sales.length})
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('publicaciones')}
-                className={`pb-3 px-6 text-sm font-bold whitespace-nowrap border-b-[3px] transition-colors ${
-                  activeTab === 'publicaciones'
-                    ? 'text-[#1a237e] border-[#1a237e]'
-                    : 'text-gray-400 border-transparent hover:text-gray-700'
-                }`}
+                className={tabClass('publicaciones')}
               >
                 📦 Publicaciones ({myProducts.length})
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('tiendas')}
-                className={`pb-3 px-6 text-sm font-bold whitespace-nowrap border-b-[3px] transition-colors ${
-                  activeTab === 'tiendas'
-                    ? 'text-[#1a237e] border-[#1a237e]'
-                    : 'text-gray-400 border-transparent hover:text-gray-700'
-                }`}
-              >
+              <button type="button" onClick={() => setActiveTab('tiendas')} className={tabClass('tiendas')}>
                 🏪 Mis Tiendas ({myStores.length})
               </button>
             </>
           )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('pedidos')}
-            className={`pb-3 px-6 text-sm font-bold whitespace-nowrap border-b-[3px] transition-colors ${
-              activeTab === 'pedidos'
-                ? 'text-[#1a237e] border-[#1a237e]'
-                : 'text-gray-400 border-transparent hover:text-gray-700'
-            }`}
-          >
+          <button type="button" onClick={() => setActiveTab('pedidos')} className={tabClass('pedidos')}>
             🔄 Pedidos ({myNeeds.length})
           </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('preguntas')}
-            className={`pb-3 px-6 text-sm font-bold whitespace-nowrap border-b-[3px] transition-colors relative ${
-              activeTab === 'preguntas'
-                ? 'text-[#1a237e] border-[#1a237e]'
-                : 'text-gray-400 border-transparent hover:text-gray-700'
-            }`}
+            className={`${tabClass('preguntas')} relative`}
           >
             💬 Preguntas{' '}
             {totalQuestions > 0 && (
@@ -741,14 +833,11 @@ export default function DashboardPage() {
               </span>
             )}
           </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('mensajes')}
-            className={`pb-3 px-6 text-sm font-bold whitespace-nowrap border-b-[3px] transition-colors relative ${
-              activeTab === 'mensajes'
-                ? 'text-[#1a237e] border-[#1a237e]'
-                : 'text-gray-400 border-transparent hover:text-gray-700'
-            }`}
+            className={`${tabClass('mensajes')} relative`}
           >
             📩 Mensajes{' '}
             {totalUnreadMessages > 0 && (
@@ -759,20 +848,10 @@ export default function DashboardPage() {
           </button>
         </div>
 
+        {/* Contenido de la Pestaña Activa */}
         <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden min-h-[400px]">
           {activeTab === 'compras' && (
-            <div
-              className="cursor-pointer"
-              onClick={(e) => {
-                const target = e.target as HTMLElement;
-                if (target.closest('button') || target.closest('a')) return;
-                const card = target.closest('[data-txid]');
-                if (card) {
-                  const txId = card.getAttribute('data-txid');
-                  if (txId) handleCardClick(txId);
-                }
-              }}
-            >
+            <div className="cursor-pointer" onClick={handleOrderListDelegatedClick}>
               <OrderList
                 orders={data.orders.purchases}
                 type="purchases"
@@ -783,18 +862,7 @@ export default function DashboardPage() {
           )}
 
           {hasCommercialProfile && activeTab === 'ventas' && (
-            <div
-              className="cursor-pointer"
-              onClick={(e) => {
-                const target = e.target as HTMLElement;
-                if (target.closest('button') || target.closest('a')) return;
-                const card = target.closest('[data-txid]');
-                if (card) {
-                  const txId = card.getAttribute('data-txid');
-                  if (txId) handleCardClick(txId);
-                }
-              }}
-            >
+            <div className="cursor-pointer" onClick={handleOrderListDelegatedClick}>
               <OrderList
                 orders={data.orders.sales}
                 type="sales"
@@ -813,176 +881,19 @@ export default function DashboardPage() {
           )}
 
           {activeTab === 'pedidos' && (
-            <div className="p-6">
-              {myNeeds.length === 0 ? (
-                <div className="text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-gray-200">
-                  <p className="text-4xl mb-4">🔍</p>
-                  <p className="text-gray-500 font-medium">
-                    No has publicado ningún pedido en el Mercado Inverso.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid gap-4">
-                  {myNeeds.map((need) => (
-                    <div
-                      key={need.id}
-                      className="flex justify-between items-center bg-white p-5 rounded-2xl border border-gray-200 shadow-sm"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="bg-purple-100 text-purple-800 text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider">
-                            Buscando
-                          </span>
-                          <span className="text-xs text-gray-400 font-bold">
-                            {new Date(need.createdAt).toLocaleDateString()}
-                          </span>
-                        </div>
-                        <h3 className="font-bold text-gray-900 text-lg">{need.title}</h3>
-                        <p className="text-sm text-gray-500 mt-1 line-clamp-1">
-                          {need.description}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteNeed(need.id)}
-                          disabled={processingId === need.id}
-                          className="text-xs font-bold text-red-600 hover:text-red-800 bg-red-50 hover:bg-red-100 px-4 py-2 rounded-lg transition-colors"
-                        >
-                          {processingId === need.id ? 'Cerrando...' : 'Borrar / Cerrar Pedido'}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <NeedsTab
+              needs={myNeeds}
+              processingId={processingId}
+              onDeleteNeed={(id) => void handleDeleteNeed(id)}
+            />
           )}
 
           {hasCommercialProfile && activeTab === 'tiendas' && (
-            <div className="p-6 md:p-8">
-              <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-black text-gray-900">Perfiles Comerciales</h2>
-                <Link
-                  href="/publicar"
-                  className="text-sm font-bold text-[#1a237e] bg-blue-50 px-4 py-2 rounded-xl hover:bg-blue-100 transition-colors shadow-sm"
-                >
-                  + Crear Nuevo Perfil
-                </Link>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {myStores.map((store) => {
-                  const isMpLinked = Boolean(store.isMpConnected || store.mpCollectorId);
-                  return (
-                    <div
-                      key={store.id}
-                      className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group"
-                    >
-                      <div
-                        className={`absolute top-0 left-0 w-full h-1.5 ${
-                          store.type === 'PRODUCT_STORE'
-                            ? 'bg-[#1a237e]'
-                            : store.type === 'SERVICE_PROFESSIONAL'
-                              ? 'bg-slate-800'
-                              : 'bg-purple-600'
-                        }`}
-                      />
-
-                      <div className="flex justify-between items-start gap-3 mb-5 pt-2">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <StoreAvatar
-                            logoUrl={store.logoUrl}
-                            name={store.name}
-                            size="md"
-                            shape="rounded"
-                          />
-                          <div className="min-w-0">
-                            <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1 block">
-                              {store.type === 'PRODUCT_STORE' && '🛍️ Tienda de Productos'}
-                              {store.type === 'SERVICE_PROFESSIONAL' && '🛠️ Servicios Profesionales'}
-                              {store.type === 'DIGITAL_CREATOR' && '💻 Creador Digital'}
-                            </span>
-                            <h3 className="text-xl font-black text-gray-900 tracking-tight truncate">
-                              {store.name}
-                            </h3>
-                          </div>
-                        </div>
-                        <Link
-                          href={`/tienda/${store.id}`}
-                          className="text-[#1a237e] bg-blue-50 hover:bg-[#1a237e] hover:text-white h-10 w-10 flex items-center justify-center rounded-full transition-colors shadow-sm shrink-0"
-                          title="Ver Tienda pública"
-                        >
-                          👁️
-                        </Link>
-                      </div>
-
-                      <div className="bg-slate-50 rounded-xl p-4 mb-3 border border-gray-100 flex flex-col gap-1">
-                        <p className="text-[10px] font-black text-gray-400 uppercase tracking-wider">
-                          Datos de Cobro Recaudación
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <span className="text-lg">🏦</span>
-                          <p className="font-bold text-sm text-gray-800">
-                            {store.maskedCbuOrCvu ? (
-                              `CBU/CVU: ${store.maskedCbuOrCvu}`
-                            ) : store.cbu ? (
-                              `CBU/CVU: ${store.cbu}`
-                            ) : store.cvu ? (
-                              `CVU: ${store.cvu}`
-                            ) : store.alias ? (
-                              `Alias: ${store.alias}`
-                            ) : (
-                              <span className="text-[#d50000]">⚠️ Sin configurar (Requerido)</span>
-                            )}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="bg-slate-50 rounded-xl p-4 mb-4 border border-gray-100 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-[10px] font-black text-gray-400 uppercase tracking-wider">
-                            Cobro con Tarjeta / Mercado Pago
-                          </p>
-                          <span
-                            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                              isMpLinked
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {isMpLinked ? 'Vinculada ✓' : 'Pendiente'}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleLinkMercadoPago(store.id)}
-                          disabled={linkingStoreId === store.id}
-                          className={`w-full py-2.5 px-3 rounded-xl text-xs font-black transition-colors ${
-                            isMpLinked
-                              ? 'bg-white border border-slate-200 text-slate-700 hover:border-[#1a237e] hover:text-[#1a237e]'
-                              : 'bg-[#1a237e] hover:bg-[#121858] text-white shadow-sm'
-                          }`}
-                        >
-                          {linkingStoreId === store.id
-                            ? 'Redirigiendo a Mercado Pago...'
-                            : isMpLinked
-                              ? '↻ Re-vincular cuenta de Mercado Pago'
-                              : '🔗 Vincular cuenta de Mercado Pago para cobros'}
-                        </button>
-                      </div>
-
-                      <div className="flex justify-between items-center text-xs font-bold text-gray-400 border-t border-gray-50 pt-3">
-                        <span>Creada el: {new Date(store.createdAt).toLocaleDateString()}</span>
-                        <span className="text-green-600 bg-green-50 px-2 py-1 rounded-md">
-                          Perfil Activo
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            <StoresTab
+              stores={myStores}
+              linkingStoreId={linkingStoreId}
+              onLinkMercadoPago={(storeId) => void handleLinkMercadoPago(storeId)}
+            />
           )}
 
           {(activeTab === 'preguntas' || activeTab === 'mensajes') && (
@@ -998,202 +909,35 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Modal de Reseña */}
-      {isReviewModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="bg-white border border-gray-100 p-8 rounded-[2rem] w-full max-w-md shadow-2xl relative animate-in fade-in zoom-in duration-200">
-            <button
-              type="button"
-              onClick={() => setIsReviewModalOpen(false)}
-              className="absolute top-5 right-5 text-gray-400 hover:text-[#d50000] font-black text-xl"
-            >
-              ×
-            </button>
-            <h2 className="text-2xl font-black mb-1 text-center text-gray-900">
-              Calificar Experiencia
-            </h2>
-            {reviewProductTitle && (
-              <p className="text-xs font-semibold text-gray-500 text-center truncate">
-                {reviewProductTitle}
-              </p>
-            )}
-            <div className="flex justify-center gap-2 mb-6 mt-4">
-              {[1, 2, 3, 4, 5].map((star) => (
-                <button
-                  key={star}
-                  type="button"
-                  onClick={() => setRating(star)}
-                  className={`text-4xl transition-transform hover:scale-110 focus:outline-none ${
-                    rating >= star ? 'text-yellow-400' : 'text-gray-200'
-                  }`}
-                >
-                  ★
-                </button>
-              ))}
-            </div>
-            <textarea
-              className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none mb-6 h-28 resize-none shadow-inner"
-              placeholder="Escribe un comentario sobre tu experiencia..."
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-            />
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setIsReviewModalOpen(false)}
-                className="flex-1 py-3 rounded-xl border border-gray-200 text-gray-600 font-bold hover:bg-gray-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSubmitReview()}
-                disabled={isSubmittingReview}
-                className="flex-1 py-3 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white font-black shadow-md flex justify-center items-center"
-              >
-                {isSubmittingReview ? <span className="animate-spin">⏳</span> : 'Enviar Reseña'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal POS Digital */}
-      {isPosModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="bg-white border border-gray-100 p-8 rounded-[2rem] w-full max-w-md shadow-2xl relative animate-in fade-in zoom-in duration-200">
-            <button
-              type="button"
-              onClick={() => setIsPosModalOpen(false)}
-              className="absolute top-5 right-5 text-gray-400 hover:text-[#d50000] font-black text-xl"
-            >
-              ×
-            </button>
-            <div className="text-center mb-6">
-              <h2 className="text-2xl font-black text-gray-900 mb-1">POS Digital 💲</h2>
-              <p className="text-sm font-medium text-gray-500">Genera un cobro presencial</p>
-            </div>
-            {posStep === 'INPUT' ? (
-              <div className="space-y-5">
-                <div>
-                  <label className="block text-xs text-gray-500 mb-2 font-bold uppercase tracking-wider">
-                    MONTO A COBRAR ($)
-                  </label>
-                  <input
-                    type="number"
-                    className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-[#1a237e] text-2xl font-black focus:ring-2 focus:ring-[#1a237e] outline-none text-center shadow-inner"
-                    value={posAmount}
-                    onChange={(e) => setPosAmount(e.target.value)}
-                    placeholder="0.00"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleGeneratePayment()}
-                  className="w-full py-4 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white font-black shadow-lg mt-2 text-lg transition-transform hover:-translate-y-0.5"
-                >
-                  Generar QR de Pago ➜
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center animate-in slide-in-from-right duration-300">
-                <div className="bg-white p-4 rounded-2xl mb-6 shadow-md border border-gray-100">
-                  <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-                      posPaymentUrl || ''
-                    )}`}
-                    alt="QR de Pago"
-                    className="w-52 h-52"
-                  />
-                </div>
-                <a
-                  href={posPaymentUrl || '#'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-4 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white font-black shadow-lg text-center block mb-2 transition-transform hover:-translate-y-0.5"
-                >
-                  🔗 Abrir Link de Pago
-                </a>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Modal de Disputa (reemplaza prompt nativo) */}
-      {disputeTxId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="bg-white border border-gray-100 p-7 rounded-3xl w-full max-w-md shadow-2xl space-y-4">
-            <h2 className="text-xl font-black text-[#d50000]">Iniciar Disputa</h2>
-            <p className="text-xs text-gray-600 font-medium">
-              Describí brevemente el problema (mínimo 20 caracteres). Retendremos los fondos mientras
-              nuestro equipo revisa el caso.
-            </p>
-            <textarea
-              value={disputeReason}
-              onChange={(e) => setDisputeReason(e.target.value)}
-              placeholder="Ej: El producto llegó dañado o no coincide con lo publicado..."
-              className="w-full bg-slate-50 border border-gray-200 rounded-xl p-3.5 text-sm outline-none focus:border-[#d50000] h-28 resize-none"
-            />
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setDisputeTxId(null)}
-                className="flex-1 py-3 rounded-xl border border-gray-200 text-gray-600 font-bold text-sm hover:bg-gray-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmDispute()}
-                className="flex-1 py-3 rounded-xl bg-[#d50000] hover:bg-[#b30000] text-white font-black text-sm"
-              >
-                Abrir Disputa
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal de Stock (reemplaza prompt nativo) */}
-      {stockTargetProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="bg-white border border-gray-100 p-7 rounded-3xl w-full max-w-sm shadow-2xl space-y-4">
-            <h2 className="text-xl font-black text-gray-900">Actualizar Stock</h2>
-            <p className="text-xs text-gray-500 font-semibold truncate">
-              {stockTargetProduct.title}
-            </p>
-            <div>
-              <label className="block text-xs font-bold text-gray-600 uppercase mb-1.5">
-                Unidades disponibles
-              </label>
-              <input
-                type="number"
-                min="0"
-                value={stockInputValue}
-                onChange={(e) => setStockInputValue(e.target.value)}
-                className="w-full bg-slate-50 border border-gray-200 rounded-xl p-3.5 text-xl font-black text-[#1a237e] text-center outline-none focus:border-[#1a237e]"
-              />
-            </div>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setStockTargetProduct(null)}
-                className="flex-1 py-3 rounded-xl border border-gray-200 text-gray-600 font-bold text-sm hover:bg-gray-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmStockUpdate()}
-                className="flex-1 py-3 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white font-black text-sm"
-              >
-                Guardar Stock
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modales Corporativos Desacoplados */}
+      <DashboardModals
+        isReviewModalOpen={isReviewModalOpen}
+        reviewProductTitle={reviewProductTitle}
+        rating={rating}
+        comment={comment}
+        isSubmittingReview={isSubmittingReview}
+        onRatingChange={setRating}
+        onCommentChange={setComment}
+        onCloseReviewModal={() => setIsReviewModalOpen(false)}
+        onSubmitReview={() => void handleSubmitReview()}
+        isPosModalOpen={isPosModalOpen}
+        posStep={posStep}
+        posAmount={posAmount}
+        posPaymentUrl={posPaymentUrl}
+        onPosAmountChange={setPosAmount}
+        onClosePosModal={() => setIsPosModalOpen(false)}
+        onGeneratePayment={() => void handleGeneratePayment()}
+        disputeTxId={disputeTxId}
+        disputeReason={disputeReason}
+        onDisputeReasonChange={setDisputeReason}
+        onCloseDisputeModal={() => setDisputeTxId(null)}
+        onConfirmDispute={() => void handleConfirmDispute()}
+        stockTargetProduct={stockTargetProduct}
+        stockInputValue={stockInputValue}
+        onStockInputChange={setStockInputValue}
+        onCloseStockModal={() => setStockTargetProduct(null)}
+        onConfirmStockUpdate={() => void handleConfirmStockUpdate()}
+      />
     </main>
   );
 }

@@ -16,7 +16,8 @@ import {
   getCurrencySymbol,
   parseCurrencyInput,
 } from '../../lib/currency';
-import CategorySelector, { Category, ListingType } from './components/CategorySelector';
+import { CategoryNode, ListingType, isVehicleCategoryInTree } from '../../lib/categoryTree';
+import CategorySelector from './components/CategorySelector';
 import VehicleSpecsSection from './components/VehicleSpecsSection';
 
 type ProductCondition = 'NUEVO' | 'USADO';
@@ -43,7 +44,7 @@ export default function PublishPage() {
   const [selectedStoreId, setSelectedStoreId] = useState<string>('');
   const [isCreatingStore, setIsCreatingStore] = useState(false);
 
-  const [categories, setCategories] = useState<Category[]>([]);
+  const [categories, setCategories] = useState<CategoryNode[]>([]);
 
   const [type, setType] = useState<ListingType>('PRODUCTO');
   const [title, setTitle] = useState('');
@@ -128,7 +129,12 @@ export default function PublishPage() {
       setIsCreatingStore(false);
       setSelectedStoreId(val);
       const store = myStores.find((s) => s.id === val);
-      if (store) autoSetListingType(store.type);
+      if (store) {
+        autoSetListingType(store.type);
+        setCategoryId('');
+        setSelectedCategoryName('');
+        setSuggestedCategory('');
+      }
     }
   };
 
@@ -142,10 +148,10 @@ export default function PublishPage() {
   useEffect(() => {
     const fetchCategories = async () => {
       try {
-        const res = await fetch(`${API_BASE}/categories`);
+        const res = await fetch(`${API_BASE}/categories/tree`);
         if (res.ok) {
           const data = await res.json();
-          setCategories(data);
+          setCategories(Array.isArray(data) ? data : []);
         } else {
           setCategoryLoadError(true);
         }
@@ -164,18 +170,10 @@ export default function PublishPage() {
     return 'Fotos del Producto';
   };
 
-  const isVehicleCategory = useMemo(() => {
-    if (!categoryId) return false;
-    const flat = categories.flatMap((c) => (c.children ? [c, ...c.children] : [c]));
-    const cat = flat.find((c) => c.id === categoryId);
-    if (!cat) return false;
-    return (
-      cat.slug.includes('vehiculo') ||
-      cat.slug.includes('autos') ||
-      cat.slug.includes('motos') ||
-      cat.slug.includes('rodados')
-    );
-  }, [categoryId, categories]);
+  const isVehicleCategory = useMemo(
+    () => isVehicleCategoryInTree(categories, categoryId),
+    [categories, categoryId]
+  );
 
   const getTitlePlaceholder = () => {
     if (type === 'SERVICIO') return 'Ej: Servicio de Jardinería Profesional';
@@ -184,7 +182,9 @@ export default function PublishPage() {
     return 'Ej: Samsung Galaxy S23 Ultra';
   };
 
-  const showSuggestionInput = selectedCategoryName.toLowerCase().includes('otros');
+  const showSuggestionInput =
+    selectedCategoryName.toLowerCase().includes('otros') ||
+    selectedCategoryName.toLowerCase().includes('especificar');
   const parsedPrice = parseCurrencyInput(priceInput);
 
   const handleSubmit = async (e: React.FormEvent) => {

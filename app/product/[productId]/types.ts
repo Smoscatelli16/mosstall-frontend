@@ -1,6 +1,13 @@
 // app/product/[productId]/types.ts
 import type { CurrencyCode } from '../../../lib/currency';
 
+export type CategoryBreadcrumbItem = {
+  id: string;
+  name: string;
+  slug: string;
+  level: number;
+};
+
 export type SellerReview = {
   id: string;
   rating: number;
@@ -69,7 +76,26 @@ export type Product = {
   stock: number;
   soldCount?: number;
   questions: Question[];
-  category?: { name: string };
+  categoryId?: string | null;
+  category?: {
+    id?: string;
+    name: string;
+    slug?: string;
+    level?: number;
+    parent?: {
+      id: string;
+      name: string;
+      slug: string;
+      level?: number;
+      parent?: {
+        id: string;
+        name: string;
+        slug: string;
+        level?: number;
+      } | null;
+    } | null;
+  };
+  categoryBreadcrumb?: CategoryBreadcrumbItem[];
   suggestedCategory?: string | null;
 };
 
