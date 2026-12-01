@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import CreateStoreForm from '../../components/CreateStoreForm';
 import StoreAvatar from '../../components/StoreAvatar';
 import ImageOrderUploader from '../../components/ImageOrderUploader';
+import { useToast } from '../../components/ui/ToastProvider';
 import { API_BASE, authFetch, fetchCurrentUserProfile, getAccessToken } from '../../lib/authSession';
 import {
   CurrencyCode,
@@ -36,6 +37,12 @@ type Store = {
 
 export default function PublishPage() {
   const router = useRouter();
+  const { toast } = useToast();
+
+  const [backTarget, setBackTarget] = useState<{ href: string; label: string }>({
+    href: '/',
+    label: '← Volver al inicio',
+  });
 
   const [hasCheckedStores, setHasCheckedStores] = useState(false);
   const [myStores, setMyStores] = useState<Store[]>([]);
@@ -70,14 +77,17 @@ export default function PublishPage() {
   const [categoryLoadError, setCategoryLoadError] = useState(false);
   const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
   const [categorySearch, setCategorySearch] = useState('');
-  const [message, setMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
+    if (typeof document !== 'undefined' && document.referrer.includes('/dashboard')) {
+      setBackTarget({ href: '/dashboard', label: '← Volver al panel' });
+    }
+
     const initPublishAccess = async () => {
       const token = getAccessToken();
       if (!token) {
-        router.push('/login');
+        router.replace('/login');
         return;
       }
 
@@ -265,7 +275,7 @@ export default function PublishPage() {
       setIsCategoryDropdownOpen(false);
       setShowSuggestionInput(true);
     } else {
-      alert('Error de conexión: No se pudo cargar el listado maestro de categorías.');
+      toast.error('No se pudo cargar el listado maestro de categorías. Intentá recargar la página.');
     }
   };
 
@@ -273,42 +283,41 @@ export default function PublishPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setMessage('');
     setIsSubmitting(true);
 
     if (!getAccessToken()) {
-      setMessage('Error: Debes iniciar sesión.');
+      toast.error('Debes iniciar sesión para publicar.');
       setIsSubmitting(false);
       return;
     }
 
     if (!selectedStoreId) {
-      setMessage('Error: Debes seleccionar un Perfil Comercial/Tienda.');
+      toast.warning('Seleccioná un Perfil Comercial / Tienda antes de publicar.');
       setIsSubmitting(false);
       return;
     }
 
     if (!categoryId) {
-      setMessage('Error: Selecciona una categoría válida.');
+      toast.warning('Seleccioná una categoría válida.');
       setIsSubmitting(false);
       return;
     }
 
     if (showSuggestionInput && !suggestedCategory.trim()) {
-      setMessage('Error: Por favor especifica la categoría.');
+      toast.warning('Por favor especificá la categoría de tu publicación.');
       setIsSubmitting(false);
       return;
     }
 
     if (type === 'PRODUCTO' && parsedPrice <= 0) {
-      setMessage('Error: Ingresá un precio válido.');
+      toast.warning('Ingresá un precio válido mayor a 0.');
       setIsSubmitting(false);
       return;
     }
 
     const numStock = parseInt(stock, 10);
     if (type === 'PRODUCTO' && (!stock || numStock < 1)) {
-      setMessage('Error: El stock debe ser al menos 1.');
+      toast.warning('El stock disponible debe ser al menos 1.');
       setIsSubmitting(false);
       return;
     }
@@ -341,14 +350,15 @@ export default function PublishPage() {
       const data = await response.json();
 
       if (response.ok) {
-        setMessage('¡Publicación creada! Redirigiendo...');
-        setTimeout(() => router.push(`/product/${data.id}`), 1200);
+        toast.success('¡Publicación creada con éxito!');
+        // Reemplaza /publicar en el historial para que "Volver atrás" lleve al Home y nunca al formulario vacío
+        router.replace(`/product/${data.id}`);
       } else {
-        setMessage(`Error: ${data.error || 'Verifica los datos'}`);
+        toast.error(data.error || 'No se pudo crear la publicación. Verificá los datos.');
         setIsSubmitting(false);
       }
     } catch {
-      setMessage('Error de conexión.');
+      toast.error('Error de conexión al crear la publicación.');
       setIsSubmitting(false);
     }
   };
@@ -367,10 +377,10 @@ export default function PublishPage() {
     <main className="min-h-screen bg-slate-50 text-gray-900 p-6 pb-20 font-sans">
       <div className="container mx-auto max-w-3xl">
         <Link
-          href="/dashboard"
+          href={backTarget.href}
           className="text-gray-500 hover:text-[#1a237e] mb-6 block w-fit font-bold transition-colors"
         >
-          &larr; Volver al panel
+          {backTarget.label}
         </Link>
 
         {isCreatingStore ? (
@@ -447,7 +457,6 @@ export default function PublishPage() {
                 </p>
               </div>
 
-              {/* Grilla interactiva con Drag & Drop + Controles Mobile + Portada (Task 61C.2) */}
               <ImageOrderUploader
                 label={getMediaLabel()}
                 images={images}
@@ -691,7 +700,6 @@ export default function PublishPage() {
                   />
                 </div>
 
-                {/* Precio formateado con separador de miles + Selector ARS / USD (Task 61C.1) */}
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <label className="block text-sm font-bold text-gray-700 uppercase tracking-wide">
@@ -785,18 +793,6 @@ export default function PublishPage() {
                 {isSubmitting ? 'Procesando...' : 'Publicar Ahora'}
               </button>
             </form>
-
-            {message && (
-              <div
-                className={`mt-6 p-4 rounded-xl text-center text-sm font-bold ${
-                  message.includes('Error')
-                    ? 'bg-red-50 text-[#d50000] border border-red-200'
-                    : 'bg-green-50 text-green-700 border border-green-200'
-                }`}
-              >
-                {message}
-              </div>
-            )}
           </div>
         )}
       </div>

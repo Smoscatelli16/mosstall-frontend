@@ -8,9 +8,11 @@ import {
   API_BASE,
   authFetch,
   getAccessToken,
+  getStoredUser,
   saveSession,
 } from '../../../lib/authSession';
 import { uploadImageAsset } from '../../../lib/imageUpload';
+import { useToast } from '../../../components/ui/ToastProvider';
 
 interface BankAccount {
   id: string;
@@ -25,14 +27,16 @@ interface BankAccount {
 
 export default function EditProfilePage() {
   const router = useRouter();
+  const { toast, confirm } = useToast();
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [userId, setUserId] = useState<string | null>(null);
 
   // Foto de perfil (Task 61B.2)
   const [userName, setUserName] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [avatarMsg, setAvatarMsg] = useState('');
 
   // Perfil Profesional
   const [profession, setProfession] = useState('');
@@ -46,7 +50,6 @@ export default function EditProfilePage() {
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [savingAccount, setSavingAccount] = useState(false);
   const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null);
-  const [bankingMessage, setBankingMessage] = useState('');
 
   const [acctLabel, setAcctLabel] = useState('');
   const [acctBankOrWallet, setAcctBankOrWallet] = useState('');
@@ -56,6 +59,12 @@ export default function EditProfilePage() {
   const [acctCuitOrDni, setAcctCuitOrDni] = useState('');
   const [acctIsDefault, setAcctIsDefault] = useState(false);
 
+  const [bankErrors, setBankErrors] = useState<{
+    label?: string;
+    holderName?: string;
+    account?: string;
+  }>({});
+
   useEffect(() => {
     const fetchAll = async () => {
       const token = getAccessToken();
@@ -63,6 +72,9 @@ export default function EditProfilePage() {
         router.push('/login');
         return;
       }
+
+      const stored = getStoredUser();
+      if (stored?.id) setUserId(stored.id);
 
       try {
         const [meRes, profileRes, accountsRes] = await Promise.all([
@@ -73,6 +85,7 @@ export default function EditProfilePage() {
 
         if (meRes.ok) {
           const me = await meRes.json();
+          if (me.id) setUserId(me.id);
           setUserName(me.name || '');
           setAvatarUrl(me.avatarUrl || null);
           setAcctHolderName(me.name || '');
@@ -97,20 +110,20 @@ export default function EditProfilePage() {
         }
       } catch (error) {
         console.error('Error cargando datos del perfil:', error);
+        toast.error('No pudimos cargar todos los datos de tu perfil.');
       } finally {
         setLoading(false);
       }
     };
 
     void fetchAll();
-  }, [router]);
+  }, [router, toast]);
 
   const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setUploadingAvatar(true);
-    setAvatarMsg('');
     try {
       const uploadedUrl = await uploadImageAsset(file, 'user-avatars');
       const res = await authFetch(`${API_BASE}/user/avatar`, {
@@ -126,9 +139,9 @@ export default function EditProfilePage() {
       if (data.user) {
         saveSession({ user: data.user });
       }
-      setAvatarMsg('¡Foto de perfil actualizada!');
+      toast.success('Foto de perfil actualizada correctamente.');
     } catch (err: any) {
-      setAvatarMsg(`Error: ${err?.message || 'No se pudo subir la imagen.'}`);
+      toast.error(err?.message || 'No se pudo subir la imagen.');
     } finally {
       setUploadingAvatar(false);
       e.target.value = '';
@@ -141,7 +154,7 @@ export default function EditProfilePage() {
   ) => {
     // @ts-ignore
     if (!window.cloudinary) {
-      alert('El servicio de carga de imágenes no está disponible aún.');
+      toast.warning('El cargador de imágenes aún está inicializando. Intentá de nuevo en un segundo.');
       return;
     }
 
@@ -158,6 +171,7 @@ export default function EditProfilePage() {
         if (!error && result && result.event === 'success') {
           const newUrl = result.info.secure_url;
           stateSetter((prev) => [...prev, newUrl]);
+          toast.success('Imagen agregada.');
         }
       }
     );
@@ -174,17 +188,21 @@ export default function EditProfilePage() {
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const missingFields = [];
-    if (!profession.trim()) missingFields.push('Profesión');
+    const missingFields: string[] = [];
+    if (!profession.trim()) missingFields.push('Profesión / Título');
     if (!biography.trim()) missingFields.push('Biografía');
     if (!experienceYears) missingFields.push('Años de experiencia');
     if (portfolioImages.length === 0) missingFields.push('Fotos de portafolio');
 
     if (missingFields.length > 0) {
-      const confirmSave = window.confirm(
-        `⚠️ Atención: Los siguientes campos están vacíos:\n\n- ${missingFields.join('\n- ')}\n\nUn perfil completo vende más. ¿Quieres guardar de todas formas?`
-      );
-      if (!confirmSave) return;
+      const proceed = await confirm({
+        title: 'Tu perfil tiene campos sin completar',
+        description: `Los siguientes campos están vacíos:\n• ${missingFields.join('\n• ')}\n\nUn perfil completo genera mayor confianza en los compradores. ¿Querés guardar de todas formas?`,
+        confirmLabel: 'Guardar igual',
+        cancelLabel: 'Completar campos',
+        variant: 'primary',
+      });
+      if (!proceed) return;
     }
 
     setSaving(true);
@@ -203,38 +221,42 @@ export default function EditProfilePage() {
       });
 
       if (res.ok) {
-        alert('¡Perfil actualizado con éxito!');
+        toast.success('Perfil actualizado correctamente');
+        const targetId = userId || getStoredUser()?.id;
+        router.replace(targetId ? `/profile/${targetId}` : '/dashboard');
       } else {
-        alert('Error al guardar el perfil.');
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error || 'No se pudo guardar el perfil.');
+        setSaving(false);
       }
     } catch {
-      alert('Error de conexión.');
-    } finally {
+      toast.error('Error de conexión al guardar tu perfil.');
       setSaving(false);
     }
   };
 
   const handleAddBankAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    setBankingMessage('');
 
     const cleanCbu = acctCbuOrCvu.replace(/\D/g, '');
     const cleanAlias = acctAlias.trim();
+    const nextErrors: typeof bankErrors = {};
 
     if (!acctLabel.trim()) {
-      setBankingMessage('Error: Poné un nombre identificador (ej. Mercado Pago Principal).');
-      return;
+      nextErrors.label = 'Poné un nombre identificador (ej. Mercado Pago Principal).';
     }
     if (!acctHolderName.trim()) {
-      setBankingMessage('Error: Ingresá el nombre del titular de la cuenta.');
-      return;
+      nextErrors.holderName = 'Ingresá el nombre y apellido del titular de la cuenta.';
     }
     if (!cleanCbu && !cleanAlias) {
-      setBankingMessage('Error: Ingresá un CBU/CVU de 22 dígitos o un Alias.');
-      return;
+      nextErrors.account = 'Ingresá un CBU/CVU de 22 dígitos o un Alias.';
+    } else if (cleanCbu && cleanCbu.length !== 22) {
+      nextErrors.account = 'El CBU/CVU debe tener exactamente 22 dígitos numéricos.';
     }
-    if (cleanCbu && cleanCbu.length !== 22) {
-      setBankingMessage('Error: El CBU/CVU debe tener exactamente 22 dígitos numéricos.');
+
+    setBankErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      toast.warning('Revisá los campos marcados de la cuenta bancaria.');
       return;
     }
 
@@ -256,7 +278,7 @@ export default function EditProfilePage() {
 
       const data = await res.json();
       if (!res.ok) {
-        setBankingMessage(`Error: ${data.error || 'No se pudo guardar la cuenta.'}`);
+        toast.error(data.error || 'No se pudo guardar la cuenta.');
         return;
       }
 
@@ -269,31 +291,40 @@ export default function EditProfilePage() {
       setAcctCbuOrCvu('');
       setAcctAlias('');
       setAcctIsDefault(false);
-      setBankingMessage('¡Cuenta de cobro guardada en tu billetera!');
+      setBankErrors({});
+      toast.success('Cuenta de cobro guardada en tu billetera.');
     } catch {
-      setBankingMessage('Error de red al guardar la cuenta de cobro.');
+      toast.error('Error de conexión al guardar la cuenta de cobro.');
     } finally {
       setSavingAccount(false);
     }
   };
 
   const handleDeleteBankAccount = async (id: string) => {
-    if (!window.confirm('¿Eliminar esta cuenta de tu billetera guardada?')) return;
+    const confirmed = await confirm({
+      title: 'Eliminar cuenta de cobro',
+      description:
+        '¿Estás seguro de eliminar esta cuenta de tu billetera guardada? Las tiendas ya creadas conservarán sus datos actuales.',
+      confirmLabel: 'Eliminar cuenta',
+      cancelLabel: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
     setDeletingAccountId(id);
-    setBankingMessage('');
     try {
       const res = await authFetch(`${API_BASE}/user/bank-accounts/${id}`, {
         method: 'DELETE',
       });
       if (res.ok) {
         setBankAccounts((prev) => prev.filter((a) => a.id !== id));
-        setBankingMessage('Cuenta eliminada correctamente.');
+        toast.success('Cuenta eliminada correctamente.');
       } else {
-        const data = await res.json();
-        setBankingMessage(`Error: ${data.error || 'No se pudo eliminar.'}`);
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error || 'No se pudo eliminar la cuenta.');
       }
     } catch {
-      setBankingMessage('Error de conexión al eliminar la cuenta.');
+      toast.error('Error de conexión al eliminar la cuenta.');
     } finally {
       setDeletingAccountId(null);
     }
@@ -341,15 +372,6 @@ export default function EditProfilePage() {
                   className="hidden"
                 />
               </label>
-              {avatarMsg && (
-                <span
-                  className={`text-xs font-bold ${
-                    avatarMsg.includes('Error') ? 'text-[#d50000]' : 'text-green-700'
-                  }`}
-                >
-                  {avatarMsg}
-                </span>
-              )}
             </div>
           </div>
         </section>
@@ -360,7 +382,7 @@ export default function EditProfilePage() {
             Editar Perfil Profesional
           </h2>
           <p className="text-gray-500 mb-8 font-medium text-sm">
-            Completa tu información. Lo que dejes vacío, no se mostrará públicamente.
+            Completá tu información. Lo que dejes vacío no se mostrará públicamente.
           </p>
 
           <form onSubmit={handleProfileSubmit} className="space-y-6">
@@ -398,7 +420,7 @@ export default function EditProfilePage() {
               <textarea
                 value={biography}
                 onChange={(e) => setBiography(e.target.value)}
-                placeholder="Cuéntale a tus clientes sobre tu experiencia..."
+                placeholder="Contale a tus clientes sobre tu experiencia..."
                 className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none h-32 resize-none transition-all"
               />
             </div>
@@ -431,7 +453,7 @@ export default function EditProfilePage() {
                     <button
                       type="button"
                       onClick={() => removeImage(idx, setCertifications)}
-                      className="absolute top-2 right-2 bg-[#d50000] text-white rounded-full w-7 h-7 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity font-bold shadow-md"
+                      className="absolute top-2 right-2 bg-[#d50000] text-white rounded-full w-7 h-7 flex items-center justify-center text-xs opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity font-bold shadow-md"
                     >
                       ✕
                     </button>
@@ -463,7 +485,7 @@ export default function EditProfilePage() {
                     <button
                       type="button"
                       onClick={() => removeImage(idx, setPortfolioImages)}
-                      className="absolute top-2 right-2 bg-[#d50000] text-white rounded-full w-7 h-7 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity font-bold shadow-md"
+                      className="absolute top-2 right-2 bg-[#d50000] text-white rounded-full w-7 h-7 flex items-center justify-center text-xs opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity font-bold shadow-md"
                     >
                       ✕
                     </button>
@@ -483,7 +505,7 @@ export default function EditProfilePage() {
             <div className="flex justify-end gap-3 mt-8">
               <button
                 type="button"
-                onClick={() => router.back()}
+                onClick={() => (userId ? router.push(`/profile/${userId}`) : router.push('/'))}
                 className="px-6 py-3.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 font-bold transition-colors"
               >
                 Cancelar
@@ -511,7 +533,6 @@ export default function EditProfilePage() {
             </p>
           </div>
 
-          {/* Lista de cuentas guardadas */}
           {bankAccounts.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {bankAccounts.map((acc) => (
@@ -564,9 +585,9 @@ export default function EditProfilePage() {
             </div>
           )}
 
-          {/* Formulario para agregar cuenta nueva */}
           <form
             onSubmit={handleAddBankAccount}
+            noValidate
             className="bg-slate-50/70 p-5 md:p-6 rounded-2xl border border-slate-200 space-y-4"
           >
             <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider">
@@ -574,21 +595,30 @@ export default function EditProfilePage() {
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase">
                   Nombre de la cuenta *
                 </label>
                 <input
                   type="text"
                   value={acctLabel}
-                  onChange={(e) => setAcctLabel(e.target.value)}
+                  onChange={(e) => {
+                    setAcctLabel(e.target.value);
+                    if (bankErrors.label) setBankErrors((prev) => ({ ...prev, label: undefined }));
+                  }}
                   placeholder="Ej: Mercado Pago Principal / Banco Macro"
-                  required
-                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
+                  className={`w-full bg-white border rounded-xl p-3 text-sm text-gray-900 font-medium outline-none ${
+                    bankErrors.label
+                      ? 'border-[#d50000]'
+                      : 'border-gray-200 focus:ring-2 focus:ring-[#1a237e]'
+                  }`}
                 />
+                {bankErrors.label && (
+                  <p className="text-xs font-bold text-[#d50000]">{bankErrors.label}</p>
+                )}
               </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase">
                   Banco o Billetera
                 </label>
                 <input
@@ -602,8 +632,8 @@ export default function EditProfilePage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="flex justify-between text-xs font-bold text-gray-500 mb-1.5 uppercase">
+              <div className="space-y-1.5">
+                <label className="flex justify-between text-xs font-bold text-gray-600 mb-1.5 uppercase">
                   <span>CBU / CVU (22 dígitos)</span>
                   <span
                     className={
@@ -618,42 +648,67 @@ export default function EditProfilePage() {
                   inputMode="numeric"
                   maxLength={22}
                   value={acctCbuOrCvu}
-                  onChange={(e) => setAcctCbuOrCvu(e.target.value.replace(/\D/g, ''))}
-                  placeholder="22 dígitos numéricos"
-                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
+                  onChange={(e) => {
+                    setAcctCbuOrCvu(e.target.value.replace(/\D/g, ''));
+                    if (bankErrors.account) {
+                      setBankErrors((prev) => ({ ...prev, account: undefined }));
+                    }
+                  }}
+                  placeholder="Ej: 0000003100012345678901"
+                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-mono font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase">
                   Alias (6 a 20 caracteres)
                 </label>
                 <input
                   type="text"
                   maxLength={20}
                   value={acctAlias}
-                  onChange={(e) => setAcctAlias(e.target.value)}
+                  onChange={(e) => {
+                    setAcctAlias(e.target.value);
+                    if (bankErrors.account) {
+                      setBankErrors((prev) => ({ ...prev, account: undefined }));
+                    }
+                  }}
                   placeholder="Ej: mi.tienda.mp"
                   className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
                 />
               </div>
             </div>
 
+            {bankErrors.account && (
+              <p className="text-xs font-bold text-[#d50000]">{bankErrors.account}</p>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase">
                   Titular de la cuenta *
                 </label>
                 <input
                   type="text"
                   value={acctHolderName}
-                  onChange={(e) => setAcctHolderName(e.target.value)}
-                  placeholder="Nombre y apellido del titular"
-                  required
-                  className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
+                  onChange={(e) => {
+                    setAcctHolderName(e.target.value);
+                    if (bankErrors.holderName) {
+                      setBankErrors((prev) => ({ ...prev, holderName: undefined }));
+                    }
+                  }}
+                  placeholder="Ej: Juan Pérez"
+                  className={`w-full bg-white border rounded-xl p-3 text-sm text-gray-900 font-medium outline-none ${
+                    bankErrors.holderName
+                      ? 'border-[#d50000]'
+                      : 'border-gray-200 focus:ring-2 focus:ring-[#1a237e]'
+                  }`}
                 />
+                {bankErrors.holderName && (
+                  <p className="text-xs font-bold text-[#d50000]">{bankErrors.holderName}</p>
+                )}
               </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase">
                   CUIT / DNI del titular (Opcional)
                 </label>
                 <input
@@ -662,7 +717,7 @@ export default function EditProfilePage() {
                   maxLength={11}
                   value={acctCuitOrDni}
                   onChange={(e) => setAcctCuitOrDni(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Sin guiones"
+                  placeholder="Ej: 20345678901"
                   className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none"
                 />
               </div>
@@ -678,7 +733,7 @@ export default function EditProfilePage() {
               Marcar como cuenta principal por defecto
             </label>
 
-            <div className="flex flex-col sm:flex-row items-center gap-4 pt-2">
+            <div className="pt-2">
               <button
                 type="submit"
                 disabled={savingAccount}
@@ -686,17 +741,6 @@ export default function EditProfilePage() {
               >
                 {savingAccount ? 'Guardando cuenta...' : 'Guardar en mi billetera'}
               </button>
-              {bankingMessage && (
-                <span
-                  className={`text-xs font-bold px-3 py-1.5 rounded-lg border bg-white ${
-                    bankingMessage.includes('Error')
-                      ? 'text-[#d50000] border-red-200'
-                      : 'text-green-700 border-green-200'
-                  }`}
-                >
-                  {bankingMessage}
-                </span>
-              )}
             </div>
           </form>
         </section>

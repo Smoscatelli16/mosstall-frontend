@@ -1,13 +1,13 @@
-// src/app/layout.tsx
+// app/layout.tsx
 import type { Metadata } from "next";
 import { Quicksand } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import MandatoryReviewModal from "@/components/MandatoryReviewModal";
-import NextTopLoader from 'nextjs-toploader'; // BRIEF #044: Top Loader
-import PostHogProvider from "@/providers/PostHogProvider"; // BRIEF #055: Telemetría
+import NextTopLoader from 'nextjs-toploader';
+import PostHogProvider from "@/providers/PostHogProvider";
+import { ToastProvider } from "@/components/ui/ToastProvider";
 
-// Nueva tipografía corporativa "Mission Vende": Geométrica, limpia y amigable.
 const quicksand = Quicksand({
   subsets: ["latin"],
   variable: "--font-quicksand",
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   title: "Mission Vende",
   description: "Tu dinero protegido hasta que recibís el producto. Comprá, vendé y contratá servicios con garantía de confianza en Misiones.",
   icons: {
-    icon: "/iso-color.png", 
+    icon: "/iso-color.png",
   },
 };
 
@@ -30,10 +30,8 @@ export default function RootLayout({
   return (
     <html lang="es">
       <body
-        // FONDO CLARO ESTRICTO (Brief #034)
         className={`${quicksand.variable} font-sans antialiased bg-slate-50 text-gray-900 min-h-screen flex flex-col`}
       >
-        {/* TASK 4.1: Barra de carga superior para feedback inmediato al navegar */}
         <NextTopLoader
           color="#1a237e"
           initialPosition={0.08}
@@ -46,16 +44,17 @@ export default function RootLayout({
           shadow="0 0 10px #1a237e,0 0 5px #1a237e"
           zIndex={1600}
         />
-        
-        <Navbar />
-        <MandatoryReviewModal />
-        
-        {/* Contenedor principal y Proveedor de PostHog */}
-        <div className="flex-grow flex flex-col">
-          <PostHogProvider>
-            {children}
-          </PostHogProvider>
-        </div>
+
+        <ToastProvider>
+          <Navbar />
+          <MandatoryReviewModal />
+
+          <div className="flex-grow flex flex-col">
+            <PostHogProvider>
+              {children}
+            </PostHogProvider>
+          </div>
+        </ToastProvider>
       </body>
     </html>
   );

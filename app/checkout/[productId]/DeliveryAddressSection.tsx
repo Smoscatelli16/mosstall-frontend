@@ -1,10 +1,11 @@
-// src/app/checkout/[productId]/DeliveryAddressSection.tsx
+// app/checkout/[productId]/DeliveryAddressSection.tsx
 "use client";
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Coordinates, DeliveryType, formatARS } from './types';
-
-const API_BASE = 'https://mosstall-desa-production.up.railway.app/api';
+import { API_BASE, authFetch, getAccessToken } from '../../../lib/authSession';
+import { reverseGeocodeCoordinates } from '../../../lib/reverseGeocode';
+import { useToast } from '../../../components/ui/ToastProvider';
 
 export type SavedAddress = {
   id: string;
@@ -45,22 +46,26 @@ export default function DeliveryAddressSection({
   onQuoteReady,
   onQuoteReset,
 }: DeliveryAddressSectionProps) {
+  const { toast } = useToast();
+  const numberInputRef = useRef<HTMLInputElement>(null);
+
   const [addresses, setAddresses] = useState<SavedAddress[]>([]);
   const [loadingAddresses, setLoadingAddresses] = useState(false);
   const [showNewForm, setShowNewForm] = useState(false);
 
-  // Cotización
   const [isCalculatingShipping, setIsCalculatingShipping] = useState(false);
   const [shippingError, setShippingError] = useState<string | null>(null);
 
-  // Formulario de Nuevo Domicilio
   const [street, setStreet] = useState('');
   const [number, setNumber] = useState('');
+  const [zipCode, setZipCode] = useState('');
   const [city, setCity] = useState('Posadas');
   const [province, setProvince] = useState('Misiones');
   const [reference, setReference] = useState('');
   const [formCoords, setFormCoords] = useState<Coordinates | null>(null);
   const [capturingGps, setCapturingGps] = useState(false);
+  const [gpsStatusLabel, setGpsStatusLabel] = useState('');
+  const [numberHint, setNumberHint] = useState('');
   const [savingAddress, setSavingAddress] = useState(false);
 
   const quoteForAddress = useCallback(
@@ -105,11 +110,10 @@ export default function DeliveryAddressSection({
     [storeId, onQuoteReady, onQuoteReset]
   );
 
-  // Cargar domicilios guardados del usuario al elegir envío a domicilio
   useEffect(() => {
     if (deliveryType !== 'SHIPPING') return;
 
-    const token = localStorage.getItem('token');
+    const token = getAccessToken();
     if (!token) return;
 
     let cancelled = false;
@@ -117,9 +121,11 @@ export default function DeliveryAddressSection({
     const loadAddresses = async () => {
       setLoadingAddresses(true);
       try {
-        const res = await fetch(`${API_BASE}/user/addresses`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const res = await authFetch(
+          `${API_BASE}/user/addresses`,
+          {},
+          { redirectOnAuthFailure: false }
+        );
         if (!res.ok || cancelled) return;
 
         const list: SavedAddress[] = await res.json();
@@ -157,35 +163,62 @@ export default function DeliveryAddressSection({
 
   const handleCaptureGps = () => {
     if (!navigator.geolocation) {
-      setShippingError('Tu navegador no soporta geolocalización.');
+      toast.error('Tu navegador no soporta geolocalización GPS.');
       return;
     }
+
     setCapturingGps(true);
     setShippingError(null);
+    setNumberHint('');
+    setGpsStatusLabel('Detectando GPS...');
 
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setFormCoords({
+      async (pos) => {
+        const coords = {
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
-        });
+        };
+        setFormCoords(coords);
+        setGpsStatusLabel('Obteniendo dirección...');
+
+        const resolved = await reverseGeocodeCoordinates(coords.latitude, coords.longitude);
         setCapturingGps(false);
+        setGpsStatusLabel('');
+
+        if (resolved) {
+          if (resolved.street) setStreet(resolved.street);
+          if (resolved.number) setNumber(resolved.number);
+          if (resolved.city) setCity(resolved.city);
+          if (resolved.province) setProvince(resolved.province);
+          if (resolved.zipCode) setZipCode(resolved.zipCode);
+
+          if (!resolved.hasHouseNumber) {
+            setNumberHint('Completá la altura si corresponde (no viene en el mapa).');
+            setTimeout(() => numberInputRef.current?.focus(), 100);
+          }
+
+          toast.success('Dirección autocompletada desde tu GPS. Podés editarla antes de guardar.');
+        } else {
+          toast.info('Ubicación GPS fijada. Completá el nombre de tu calle o barrio.');
+        }
       },
       () => {
-        setShippingError('No pudimos acceder a tu GPS. Habilitá el permiso de ubicación.');
         setCapturingGps(false);
+        setGpsStatusLabel('');
+        toast.warning('No pudimos acceder a tu GPS. Habilitá el permiso de ubicación.');
       },
-      { enableHighAccuracy: true }
+      { enableHighAccuracy: true, timeout: 10000 }
     );
   };
 
-  // Geocodificación de respaldo si el usuario escribió calle + ciudad sin tocar el botón GPS
   const resolveCoordinates = async (): Promise<Coordinates | null> => {
     if (formCoords) return formCoords;
 
     const query = `${street.trim()} ${number.trim()}, ${city.trim()}, ${province.trim()}, Argentina`;
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
+        query
+      )}`;
       const res = await fetch(url, {
         headers: { 'Accept-Language': 'es' },
       });
@@ -211,9 +244,8 @@ export default function DeliveryAddressSection({
       return;
     }
 
-    const token = localStorage.getItem('token');
-    if (!token) {
-      setShippingError('Iniciá sesión para guardar tu domicilio.');
+    if (!getAccessToken()) {
+      toast.error('Iniciá sesión para guardar tu domicilio.');
       return;
     }
 
@@ -230,15 +262,13 @@ export default function DeliveryAddressSection({
         return;
       }
 
-      const res = await fetch(`${API_BASE}/user/addresses`, {
+      const res = await authFetch(`${API_BASE}/user/addresses`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           street: street.trim(),
           number: number.trim() || undefined,
+          zipCode: zipCode.trim() || undefined,
           city: city.trim() || 'Posadas',
           province: province.trim() || 'Misiones',
           reference: reference.trim() || undefined,
@@ -254,8 +284,11 @@ export default function DeliveryAddressSection({
       setShowNewForm(false);
       setStreet('');
       setNumber('');
+      setZipCode('');
       setReference('');
       setFormCoords(null);
+      setNumberHint('');
+      toast.success('Domicilio guardado y cotizado.');
 
       await quoteForAddress(saved);
     } catch (err: any) {
@@ -271,7 +304,6 @@ export default function DeliveryAddressSection({
         ¿Cómo querés recibir tu compra?
       </h2>
 
-      {/* Selector Principal estilo Mercado Libre */}
       <div className="grid grid-cols-2 gap-3">
         <div
           onClick={() => handleSelectDeliveryMode('SHIPPING')}
@@ -320,7 +352,6 @@ export default function DeliveryAddressSection({
         </div>
       </div>
 
-      {/* Vista Retiro en Local */}
       {deliveryType === 'PICKUP' && (
         <div className="mt-3.5 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 flex items-center gap-2.5">
           <span className="text-base">📍</span>
@@ -330,7 +361,6 @@ export default function DeliveryAddressSection({
         </div>
       )}
 
-      {/* Vista Domicilios Guardados + Nuevo Domicilio (estilo Mercado Libre) */}
       {deliveryType === 'SHIPPING' && (
         <div className="mt-4 space-y-3 animate-in fade-in duration-200">
           {loadingAddresses ? (
@@ -410,13 +440,12 @@ export default function DeliveryAddressSection({
                 </div>
               )}
 
-              {/* Formulario de Alta de Domicilio */}
               {showNewForm && (
                 <form
                   onSubmit={(e) => void handleSaveNewAddress(e)}
                   className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
                       Nuevo domicilio de entrega
                     </h3>
@@ -431,16 +460,16 @@ export default function DeliveryAddressSection({
                       }`}
                     >
                       {capturingGps
-                        ? 'Detectando GPS...'
+                        ? gpsStatusLabel || 'Obteniendo dirección...'
                         : formCoords
-                          ? '📍 Ubicación GPS fijada ✓'
+                          ? '📍 Dirección GPS cargada ✓'
                           : '📍 Usar mi ubicación GPS'}
                     </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
                         Calle o Barrio *
                       </label>
                       <input
@@ -453,22 +482,32 @@ export default function DeliveryAddressSection({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
                         Altura / Casa
                       </label>
                       <input
+                        ref={numberInputRef}
                         type="text"
                         value={number}
-                        onChange={(e) => setNumber(e.target.value)}
+                        onChange={(e) => {
+                          setNumber(e.target.value);
+                          if (numberHint) setNumberHint('');
+                        }}
                         placeholder="Ej. 2450"
                         className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#1a237e]"
                       />
                     </div>
                   </div>
 
+                  {numberHint && (
+                    <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                      {numberHint}
+                    </p>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
                         Localidad
                       </label>
                       <input
@@ -479,7 +518,7 @@ export default function DeliveryAddressSection({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
                         Provincia
                       </label>
                       <input
@@ -490,17 +529,30 @@ export default function DeliveryAddressSection({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Depto / Referencia
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+                        Cód. Postal
                       </label>
                       <input
                         type="text"
-                        value={reference}
-                        onChange={(e) => setReference(e.target.value)}
-                        placeholder="Ej. Portón negro"
+                        value={zipCode}
+                        onChange={(e) => setZipCode(e.target.value)}
+                        placeholder="Ej. 3300"
                         className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#1a237e]"
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1.5">
+                      Depto / Referencia
+                    </label>
+                    <input
+                      type="text"
+                      value={reference}
+                      onChange={(e) => setReference(e.target.value)}
+                      placeholder="Ej. Portón negro, timbre 2"
+                      className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#1a237e]"
+                    />
                   </div>
 
                   <button

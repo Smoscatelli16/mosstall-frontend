@@ -1,18 +1,23 @@
 // app/onboarding/profile/page.tsx
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { API_BASE, authFetch, getAccessToken, saveSession } from '../../../lib/authSession';
+import { reverseGeocodeCoordinates } from '../../../lib/reverseGeocode';
+import { useToast } from '../../../components/ui/ToastProvider';
 
 export default function OnboardingProfilePage() {
   const router = useRouter();
+  const { toast } = useToast();
+  const numberInputRef = useRef<HTMLInputElement>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [locating, setLocating] = useState(false);
-  const [error, setError] = useState('');
+  const [gpsStatusLabel, setGpsStatusLabel] = useState('');
+  const [numberHint, setNumberHint] = useState('');
   const [nextPath, setNextPath] = useState<string>('/');
 
   const [phone, setPhone] = useState('');
@@ -26,6 +31,12 @@ export default function OnboardingProfilePage() {
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [hasExistingAddress, setHasExistingAddress] = useState(false);
+
+  const [fieldErrors, setFieldErrors] = useState<{
+    phone?: string;
+    dni?: string;
+    street?: string;
+  }>({});
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -70,39 +81,82 @@ export default function OnboardingProfilePage() {
           }
         }
       } catch {
-        setError('No pudimos cargar tus datos actuales. Podés completarlos abajo.');
+        toast.warning('No pudimos precargar tus datos actuales. Podés completarlos abajo.');
       } finally {
         setLoading(false);
       }
     };
 
     void loadCurrentData();
-  }, [router]);
+  }, [router, toast]);
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     let val = e.target.value.replace(/\D/g, '');
     if (val.startsWith('0')) val = val.substring(1);
     if (val.startsWith('9') && val.length > 10) val = val.substring(1);
     if (val.startsWith('15')) val = val.substring(2);
-    if (val.length <= 11) setPhone(val);
+    if (val.length <= 11) {
+      setPhone(val);
+      if (fieldErrors.phone) setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+    }
   };
 
   const handleCaptureGps = () => {
     if (!navigator.geolocation) {
-      setError('Tu navegador no soporta geolocalización GPS.');
+      toast.error('Tu navegador no soporta geolocalización GPS.');
       return;
     }
+
     setLocating(true);
-    setError('');
+    setNumberHint('');
+    setGpsStatusLabel('Detectando coordenadas GPS...');
+
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLatitude(pos.coords.latitude);
-        setLongitude(pos.coords.longitude);
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setLatitude(lat);
+        setLongitude(lng);
+        setGpsStatusLabel('Obteniendo tu dirección...');
+
+        const resolved = await reverseGeocodeCoordinates(lat, lng);
         setLocating(false);
+        setGpsStatusLabel('');
+
+        if (resolved) {
+          if (resolved.street) {
+            setStreet(resolved.street);
+            setFieldErrors((prev) => ({ ...prev, street: undefined }));
+          }
+          if (resolved.number) {
+            setNumber(resolved.number);
+          }
+          if (resolved.city) setCity(resolved.city);
+          if (resolved.province) setProvince(resolved.province);
+          if (resolved.zipCode) setZipCode(resolved.zipCode);
+
+          if (!resolved.hasHouseNumber) {
+            setNumberHint('Completá la altura si corresponde (no viene en el mapa).');
+            setTimeout(() => numberInputRef.current?.focus(), 100);
+          }
+
+          toast.success(
+            resolved.street
+              ? 'Dirección autocompletada desde tu ubicación. Podés ajustarla si hace falta.'
+              : 'Ubicación GPS guardada. Completá el nombre de tu calle o barrio.'
+          );
+        } else {
+          toast.info(
+            'Coordenadas GPS guardadas, pero no pudimos resolver la calle automáticamente. Escribila abajo.'
+          );
+        }
       },
       () => {
-        setError('No pudimos obtener tu ubicación GPS. Podés guardar igual con tu dirección escrita.');
         setLocating(false);
+        setGpsStatusLabel('');
+        toast.warning(
+          'No pudimos acceder a tu ubicación GPS. Podés completar tu dirección manualmente.'
+        );
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -110,22 +164,25 @@ export default function OnboardingProfilePage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
 
+    const nextErrors: { phone?: string; dni?: string; street?: string } = {};
     const cleanPhone = phone.replace(/\D/g, '');
     if (cleanPhone.length < 10 || cleanPhone.length > 11) {
-      setError('Ingresá un WhatsApp argentino válido (ej: 3764123456).');
-      return;
+      nextErrors.phone = 'Ingresá un WhatsApp argentino válido (ej: 3764123456).';
     }
 
     const cleanDni = dni.replace(/\D/g, '');
     if (cleanDni.length < 7 || cleanDni.length > 8) {
-      setError('El DNI debe tener entre 7 y 8 dígitos numéricos (sin puntos).');
-      return;
+      nextErrors.dni = 'El DNI debe tener entre 7 y 8 dígitos numéricos (sin puntos).';
     }
 
     if (!hasExistingAddress && !street.trim()) {
-      setError('Ingresá la calle o barrio de tu dirección principal.');
+      nextErrors.street = 'Ingresá la calle o barrio de tu dirección principal.';
+    }
+
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      toast.warning('Revisá los campos marcados en rojo para continuar.');
       return;
     }
 
@@ -150,7 +207,7 @@ export default function OnboardingProfilePage() {
 
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'No se pudieron guardar tus datos.');
+        toast.error(data.error || 'No se pudieron guardar tus datos.');
         setSaving(false);
         return;
       }
@@ -159,9 +216,10 @@ export default function OnboardingProfilePage() {
         saveSession({ user: { ...data.user, isProfileComplete: true } });
       }
 
+      toast.success('¡Datos guardados! Ya podés operar en Mission Vende.');
       window.location.assign(nextPath || '/');
     } catch {
-      setError('Error de conexión al guardar tu perfil.');
+      toast.error('Error de conexión al guardar tu perfil.');
       setSaving(false);
     }
   };
@@ -195,11 +253,14 @@ export default function OnboardingProfilePage() {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           {/* Teléfono / WhatsApp */}
           <div>
-            <label htmlFor="phone" className="mb-1 block text-xs font-bold text-slate-600 uppercase tracking-wider">
-              Teléfono / WhatsApp
+            <label
+              htmlFor="phone"
+              className="mb-1.5 block text-xs font-bold text-slate-700 uppercase tracking-wider"
+            >
+              Teléfono / WhatsApp *
             </label>
             <div className="flex items-stretch rounded-xl">
               <span className="inline-flex items-center px-3.5 rounded-l-xl border border-r-0 border-slate-200 bg-slate-100 text-slate-700 font-black text-sm shrink-0">
@@ -210,17 +271,26 @@ export default function OnboardingProfilePage() {
                 type="tel"
                 value={phone}
                 onChange={handlePhoneChange}
-                placeholder="3764123456 (sin 0 ni 15)"
-                required
-                className="w-full rounded-r-xl border border-slate-200 bg-slate-50 p-3.5 text-slate-900 font-semibold focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e]/20 outline-none"
+                placeholder="Ej: 3764123456 (sin 0 ni 15)"
+                className={`w-full rounded-r-xl border bg-slate-50 p-3.5 text-slate-900 font-semibold outline-none transition-colors ${
+                  fieldErrors.phone
+                    ? 'border-[#d50000] focus:ring-2 focus:ring-red-200'
+                    : 'border-slate-200 focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e]/20'
+                }`}
               />
             </div>
+            {fieldErrors.phone && (
+              <p className="mt-1 text-xs font-bold text-[#d50000]">{fieldErrors.phone}</p>
+            )}
           </div>
 
           {/* DNI */}
           <div>
-            <label htmlFor="dni" className="mb-1 block text-xs font-bold text-slate-600 uppercase tracking-wider">
-              DNI (Sin puntos)
+            <label
+              htmlFor="dni"
+              className="mb-1.5 block text-xs font-bold text-slate-700 uppercase tracking-wider"
+            >
+              DNI (Sin puntos) *
             </label>
             <input
               id="dni"
@@ -228,51 +298,67 @@ export default function OnboardingProfilePage() {
               inputMode="numeric"
               maxLength={8}
               value={dni}
-              onChange={(e) => setDni(e.target.value.replace(/\D/g, ''))}
+              onChange={(e) => {
+                setDni(e.target.value.replace(/\D/g, ''));
+                if (fieldErrors.dni) setFieldErrors((prev) => ({ ...prev, dni: undefined }));
+              }}
               placeholder="Ej: 40123456"
-              required
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-slate-900 font-semibold focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e]/20 outline-none"
+              className={`w-full rounded-xl border bg-slate-50 p-3.5 text-slate-900 font-semibold outline-none transition-colors ${
+                fieldErrors.dni
+                  ? 'border-[#d50000] focus:ring-2 focus:ring-red-200'
+                  : 'border-slate-200 focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e]/20'
+              }`}
             />
+            {fieldErrors.dni && (
+              <p className="mt-1 text-xs font-bold text-[#d50000]">{fieldErrors.dni}</p>
+            )}
           </div>
 
           {/* Dirección Principal */}
-          <div className="pt-2 border-t border-slate-100 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+          <div className="pt-3 border-t border-slate-100 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-black text-[#1a237e] uppercase tracking-wider">
-                Dirección Principal
+                Dirección Principal *
               </span>
               <button
                 type="button"
                 onClick={handleCaptureGps}
                 disabled={locating}
-                className="text-xs font-bold text-[#1a237e] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
+                className="text-xs font-bold text-[#1a237e] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-60"
               >
                 {locating
-                  ? 'Ubicando...'
+                  ? gpsStatusLabel || 'Obteniendo tu dirección...'
                   : latitude && longitude
-                    ? '📍 GPS guardado ✓'
-                    : '📍 Usar mi GPS (Opcional)'}
+                    ? '📍 Dirección GPS cargada ✓'
+                    : '📍 Completar con mi GPS'}
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-500">Ciudad</label>
+                <label htmlFor="onb-city" className="mb-1.5 block text-xs font-bold text-slate-600">
+                  Ciudad / Localidad
+                </label>
                 <input
+                  id="onb-city"
                   type="text"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  required
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900 font-semibold focus:border-[#1a237e] outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-500">Provincia</label>
+                <label
+                  htmlFor="onb-province"
+                  className="mb-1.5 block text-xs font-bold text-slate-600"
+                >
+                  Provincia
+                </label>
                 <input
+                  id="onb-province"
                   type="text"
                   value={province}
                   onChange={(e) => setProvince(e.target.value)}
-                  required
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900 font-semibold focus:border-[#1a237e] outline-none"
                 />
               </div>
@@ -280,44 +366,81 @@ export default function OnboardingProfilePage() {
 
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
-                <label className="mb-1 block text-xs font-bold text-slate-500">Calle / Barrio</label>
+                <label
+                  htmlFor="onb-street"
+                  className="mb-1.5 block text-xs font-bold text-slate-600"
+                >
+                  Calle / Barrio *
+                </label>
                 <input
+                  id="onb-street"
                   type="text"
                   value={street}
-                  onChange={(e) => setStreet(e.target.value)}
+                  onChange={(e) => {
+                    setStreet(e.target.value);
+                    if (fieldErrors.street) {
+                      setFieldErrors((prev) => ({ ...prev, street: undefined }));
+                    }
+                  }}
                   placeholder="Ej: Av. Uruguay"
-                  required={!hasExistingAddress}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900 font-semibold focus:border-[#1a237e] outline-none"
+                  className={`w-full rounded-xl border bg-slate-50 p-3 text-sm text-slate-900 font-semibold outline-none ${
+                    fieldErrors.street
+                      ? 'border-[#d50000] focus:ring-2 focus:ring-red-200'
+                      : 'border-slate-200 focus:border-[#1a237e]'
+                  }`}
                 />
+                {fieldErrors.street && (
+                  <p className="mt-1 text-xs font-bold text-[#d50000]">{fieldErrors.street}</p>
+                )}
               </div>
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-500">Altura</label>
+                <label
+                  htmlFor="onb-number"
+                  className="mb-1.5 block text-xs font-bold text-slate-600"
+                >
+                  Altura
+                </label>
                 <input
+                  id="onb-number"
+                  ref={numberInputRef}
                   type="text"
                   value={number}
-                  onChange={(e) => setNumber(e.target.value)}
+                  onChange={(e) => {
+                    setNumber(e.target.value);
+                    if (numberHint) setNumberHint('');
+                  }}
                   placeholder="Ej: 2450"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900 font-semibold focus:border-[#1a237e] outline-none"
                 />
               </div>
             </div>
 
+            {numberHint && (
+              <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                {numberHint}
+              </p>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-500">Cód. Postal</label>
+                <label htmlFor="onb-zip" className="mb-1.5 block text-xs font-bold text-slate-600">
+                  Cód. Postal
+                </label>
                 <input
+                  id="onb-zip"
                   type="text"
                   value={zipCode}
                   onChange={(e) => setZipCode(e.target.value)}
-                  placeholder="3300"
+                  placeholder="Ej: 3300"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900 font-semibold focus:border-[#1a237e] outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-bold text-slate-500">
+                <label htmlFor="onb-ref" className="mb-1.5 block text-xs font-bold text-slate-600">
                   Referencia (piso, depto, portón)
                 </label>
                 <input
+                  id="onb-ref"
                   type="text"
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
@@ -327,12 +450,6 @@ export default function OnboardingProfilePage() {
               </div>
             </div>
           </div>
-
-          {error && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-[#d50000] text-center">
-              {error}
-            </div>
-          )}
 
           <button
             type="submit"

@@ -1,9 +1,11 @@
-// src/app/admin/components/EscrowMediationTab.tsx
+// app/admin/components/EscrowMediationTab.tsx
 "use client";
 
 import { useState } from 'react';
 import Link from 'next/link';
 import { API_BASE, EscrowOperation } from '../types';
+import { authFetch } from '../../../lib/authSession';
+import { useToast } from '../../../components/ui/ToastProvider';
 
 type Props = {
   operations: EscrowOperation[];
@@ -26,6 +28,8 @@ export default function EscrowMediationTab({
   onFilterChange,
   onRefresh,
 }: Props) {
+  const { toast } = useToast();
+
   const [criticalModal, setCriticalModal] = useState<CriticalModalState>({
     isOpen: false,
     type: null,
@@ -65,9 +69,6 @@ export default function EscrowMediationTab({
     if (!criticalModal.type || !criticalModal.targetId) return;
     if (confirmWord !== 'CONFIRMAR') return;
 
-    const token = localStorage.getItem('token');
-    if (!token) return;
-
     setSubmitting(true);
     try {
       const isDelivery = criticalModal.type === 'ASSISTED_DELIVERY';
@@ -87,10 +88,9 @@ export default function EscrowMediationTab({
             note: operatorNote.trim() || undefined,
           };
 
-      const res = await fetch(url, {
+      const res = await authFetch(url, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
@@ -99,11 +99,11 @@ export default function EscrowMediationTab({
       const data = await res.json();
       if (!res.ok) throw new Error(data.details || data.error || 'Error ejecutando acción.');
 
-      alert(`✅ ${data.message}`);
+      toast.success(data.message || 'Operación ejecutada correctamente.');
       closeModal();
       await onRefresh();
     } catch (err: any) {
-      alert(`❌ ${err.message}`);
+      toast.error(err?.message || 'Error ejecutando la mediación fiduciaria.');
     } finally {
       setSubmitting(false);
     }
@@ -116,6 +116,7 @@ export default function EscrowMediationTab({
           {(['ACTIVE', 'DISPUTED', 'PAID_HELD', 'CLOSED'] as const).map((st) => (
             <button
               key={st}
+              type="button"
               onClick={() => onFilterChange(st)}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-colors ${
                 filter === st
@@ -131,6 +132,7 @@ export default function EscrowMediationTab({
           ))}
         </div>
         <button
+          type="button"
           onClick={() => void onRefresh()}
           className="text-xs font-bold text-[#1a237e] hover:underline"
         >
@@ -241,6 +243,7 @@ export default function EscrowMediationTab({
                         </p>
                         {tx.shipment.status !== 'DELIVERED' && !isClosed && (
                           <button
+                            type="button"
                             onClick={() =>
                               openCriticalModal(
                                 'ASSISTED_DELIVERY',
@@ -298,6 +301,7 @@ export default function EscrowMediationTab({
                 {!isClosed && (
                   <div className="px-6 py-4 bg-slate-50 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
+                      type="button"
                       onClick={() =>
                         openCriticalModal(
                           'ESCROW_REFUND',
@@ -311,6 +315,7 @@ export default function EscrowMediationTab({
                       ↩️ Fallo Comprador — Reembolsar
                     </button>
                     <button
+                      type="button"
                       onClick={() =>
                         openCriticalModal(
                           'ESCROW_RELEASE',
@@ -378,6 +383,7 @@ export default function EscrowMediationTab({
 
             <div className="flex gap-3 mt-6">
               <button
+                type="button"
                 onClick={closeModal}
                 disabled={submitting}
                 className="flex-1 py-3 rounded-xl border border-gray-200 text-gray-600 font-bold text-sm hover:bg-gray-50"
@@ -385,6 +391,7 @@ export default function EscrowMediationTab({
                 Cancelar
               </button>
               <button
+                type="button"
                 onClick={() => void executeCriticalOperation()}
                 disabled={confirmWord !== 'CONFIRMAR' || submitting}
                 className={`flex-1 py-3 rounded-xl font-black text-sm text-white transition-colors ${
