@@ -16,15 +16,9 @@ import {
   getCurrencySymbol,
   parseCurrencyInput,
 } from '../../lib/currency';
+import CategorySelector, { Category, ListingType } from './components/CategorySelector';
+import VehicleSpecsSection from './components/VehicleSpecsSection';
 
-type Category = {
-  id: string;
-  name: string;
-  slug: string;
-  children?: Category[];
-};
-
-type ListingType = 'PRODUCTO' | 'SERVICIO' | 'INFOPRODUCTO';
 type ProductCondition = 'NUEVO' | 'USADO';
 type StoreType = 'PRODUCT_STORE' | 'SERVICE_PROFESSIONAL' | 'DIGITAL_CREATOR';
 
@@ -64,9 +58,7 @@ export default function PublishPage() {
   const [categoryId, setCategoryId] = useState('');
   const [selectedCategoryName, setSelectedCategoryName] = useState('');
   const [condition, setCondition] = useState<ProductCondition | ''>('');
-
   const [suggestedCategory, setSuggestedCategory] = useState('');
-  const [showSuggestionInput, setShowSuggestionInput] = useState(false);
 
   const [brand, setBrand] = useState('');
   const [model, setModel] = useState('');
@@ -75,8 +67,6 @@ export default function PublishPage() {
 
   const [isLoadingCategories, setIsLoadingCategories] = useState(true);
   const [categoryLoadError, setCategoryLoadError] = useState(false);
-  const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
-  const [categorySearch, setCategorySearch] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -174,48 +164,6 @@ export default function PublishPage() {
     return 'Fotos del Producto';
   };
 
-  const typeFilteredRoots = useMemo(() => {
-    if (!categories) return [];
-
-    return categories.filter((root) => {
-      const name = root.name.toLowerCase();
-      const isVarios = name.includes('varios') || name.includes('otros /');
-
-      if (type === 'SERVICIO') {
-        return name.includes('servicio') || isVarios;
-      } else if (type === 'INFOPRODUCTO') {
-        return name.includes('infoproducto') || name.includes('digital') || isVarios;
-      } else {
-        return (
-          !name.includes('servicio') &&
-          !name.includes('infoproducto') &&
-          !name.includes('digital')
-        );
-      }
-    });
-  }, [categories, type]);
-
-  const groupedCategories = useMemo(() => {
-    const search = categorySearch.toLowerCase();
-    if (!search) return typeFilteredRoots;
-
-    return typeFilteredRoots
-      .map((root) => {
-        if (root.name.toLowerCase().includes(search)) return root;
-
-        const matchingChildren = root.children?.filter((child) =>
-          child.name.toLowerCase().includes(search)
-        );
-
-        if (matchingChildren && matchingChildren.length > 0) {
-          return { ...root, children: matchingChildren };
-        }
-
-        return null;
-      })
-      .filter(Boolean) as Category[];
-  }, [typeFilteredRoots, categorySearch]);
-
   const isVehicleCategory = useMemo(() => {
     if (!categoryId) return false;
     const flat = categories.flatMap((c) => (c.children ? [c, ...c.children] : [c]));
@@ -236,49 +184,7 @@ export default function PublishPage() {
     return 'Ej: Samsung Galaxy S23 Ultra';
   };
 
-  useEffect(() => {
-    if (selectedCategoryName.toLowerCase().includes('otros')) {
-      setShowSuggestionInput(true);
-    } else {
-      setShowSuggestionInput(false);
-      setSuggestedCategory('');
-    }
-  }, [selectedCategoryName]);
-
-  const selectGenericOther = () => {
-    const searchTerms = ['otros', 'varios', 'otras'];
-    const allSubCategories = categories.flatMap((c) => c.children || []);
-    let target: Category | undefined;
-
-    for (const term of searchTerms) {
-      target = allSubCategories.find((c) => c.name.toLowerCase().includes(term));
-      if (target) break;
-    }
-
-    if (!target) {
-      const genericRoot = categories.find(
-        (c) => c.name.toLowerCase().includes('varios') || c.name.toLowerCase().includes('otros')
-      );
-      if (genericRoot && genericRoot.children && genericRoot.children.length > 0) {
-        target = genericRoot.children[0];
-      }
-    }
-
-    if (!target && categories.length > 0) {
-      target = categories[categories.length - 1];
-    }
-
-    if (target) {
-      setCategoryId(target.id);
-      setSelectedCategoryName('Otros (Especificar)');
-      setCategorySearch('Otros (Especificar)');
-      setIsCategoryDropdownOpen(false);
-      setShowSuggestionInput(true);
-    } else {
-      toast.error('No se pudo cargar el listado maestro de categorías. Intentá recargar la página.');
-    }
-  };
-
+  const showSuggestionInput = selectedCategoryName.toLowerCase().includes('otros');
   const parsedPrice = parseCurrencyInput(priceInput);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -351,7 +257,6 @@ export default function PublishPage() {
 
       if (response.ok) {
         toast.success('¡Publicación creada con éxito!');
-        // Reemplaza /publicar en el historial para que "Volver atrás" lleve al Home y nunca al formulario vacío
         router.replace(`/product/${data.id}`);
       } else {
         toast.error(data.error || 'No se pudo crear la publicación. Verificá los datos.');
@@ -453,7 +358,8 @@ export default function PublishPage() {
                   ))}
                 </div>
                 <p className="text-xs text-gray-400 mt-2 font-medium">
-                  El tipo de publicación se autodefine según el perfil comercial que seleccionaste arriba.
+                  El tipo de publicación se autodefine según el perfil comercial que seleccionaste
+                  arriba.
                 </p>
               </div>
 
@@ -465,119 +371,21 @@ export default function PublishPage() {
                 disabled={isSubmitting}
               />
 
-              <div className="relative">
-                <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
-                  Categoría
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder={
-                      isLoadingCategories
-                        ? 'Cargando...'
-                        : `Buscar en ${type === 'PRODUCTO' ? 'Productos' : type === 'SERVICIO' ? 'Servicios' : 'Infoproductos'}...`
-                    }
-                    value={isCategoryDropdownOpen ? categorySearch : selectedCategoryName}
-                    onClick={() => !isLoadingCategories && setIsCategoryDropdownOpen(true)}
-                    onChange={(e) => {
-                      setCategorySearch(e.target.value);
-                      setIsCategoryDropdownOpen(true);
-                      if (e.target.value === '') {
-                        setCategoryId('');
-                        setSelectedCategoryName('');
-                      }
-                    }}
-                    onFocus={() => {
-                      setCategorySearch('');
-                      setIsCategoryDropdownOpen(true);
-                    }}
-                    disabled={isLoadingCategories}
-                    className={`w-full rounded-xl border p-3.5 text-gray-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#1a237e] transition-all ${
-                      categoryId
-                        ? 'bg-blue-50 border-[#1a237e]/40 shadow-inner'
-                        : 'bg-slate-50 border-gray-200'
-                    } ${isLoadingCategories ? 'opacity-50 cursor-not-allowed' : ''}`}
-                  />
-                  <div className="absolute right-4 top-4 pointer-events-none text-gray-400 font-bold text-xs">
-                    ▼
-                  </div>
-                  {categoryId && (
-                    <span className="absolute right-9 top-3.5 text-green-600 font-bold text-lg">
-                      ✓
-                    </span>
-                  )}
-                </div>
-
-                {categoryLoadError && (
-                  <p className="text-[#d50000] text-xs mt-2 font-bold">Error cargando categorías.</p>
-                )}
-
-                {isCategoryDropdownOpen && !isLoadingCategories && (
-                  <div className="absolute z-50 w-full mt-2 bg-white border border-gray-100 rounded-xl shadow-xl max-h-80 overflow-y-auto">
-                    {groupedCategories.length > 0 ? (
-                      groupedCategories.map((root) => (
-                        <div key={root.id}>
-                          <div className="px-5 py-2.5 bg-slate-50 text-[#1a237e] font-black text-xs uppercase tracking-widest border-b border-gray-100 sticky top-0">
-                            {root.name}
-                          </div>
-                          {root.children?.map((child) => (
-                            <div
-                              key={child.id}
-                              onClick={() => {
-                                setCategoryId(child.id);
-                                setSelectedCategoryName(child.name);
-                                setCategorySearch(child.name);
-                                setIsCategoryDropdownOpen(false);
-                              }}
-                              className="px-6 py-3.5 hover:bg-blue-50 hover:text-[#1a237e] cursor-pointer text-sm text-gray-600 font-medium border-b border-gray-50 transition-colors"
-                            >
-                              {child.name}
-                            </div>
-                          ))}
-                        </div>
-                      ))
-                    ) : (
-                      <div className="p-5 text-center bg-slate-50">
-                        <p className="text-gray-500 text-sm mb-3 font-medium">
-                          {categorySearch ? `No encontramos "${categorySearch}"` : 'No hay resultados'}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={selectGenericOther}
-                          className="text-[#1a237e] hover:text-[#121858] text-sm font-black underline"
-                        >
-                          Seleccionar &quot;Otros{' '}
-                          {type === 'PRODUCTO' ? 'Productos' : type === 'SERVICIO' ? 'Servicios' : ''}&quot;
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {isCategoryDropdownOpen && (
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setIsCategoryDropdownOpen(false)}
-                  />
-                )}
-              </div>
-
-              {showSuggestionInput && (
-                <div className="animate-in fade-in slide-in-from-top-2 duration-300 p-5 bg-blue-50 rounded-xl border border-blue-100 shadow-inner">
-                  <label className="block text-[#1a237e] font-black mb-2 text-sm">
-                    ¿Qué estás publicando exactamente? <span className="text-[#d50000]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={suggestedCategory}
-                    onChange={(e) => setSuggestedCategory(e.target.value)}
-                    className="w-full p-3.5 bg-white border border-gray-200 rounded-xl text-gray-900 font-medium focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e] outline-none transition-all shadow-sm"
-                    placeholder="Ej: Miel de Yateí, Clases de Yoga, Monopatín..."
-                  />
-                  <p className="text-xs text-gray-500 mt-2 font-medium">
-                    Esto nos ayuda a crear la categoría correcta en el futuro.
-                  </p>
-                </div>
-              )}
+              <CategorySelector
+                categories={categories}
+                type={type}
+                categoryId={categoryId}
+                selectedCategoryName={selectedCategoryName}
+                suggestedCategory={suggestedCategory}
+                isLoading={isLoadingCategories}
+                loadError={categoryLoadError}
+                onSelectCategory={(id, name) => {
+                  setCategoryId(id);
+                  setSelectedCategoryName(name);
+                }}
+                onSuggestedCategoryChange={setSuggestedCategory}
+                onLoadFallbackError={(msg) => toast.error(msg)}
+              />
 
               {type === 'PRODUCTO' && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -628,61 +436,16 @@ export default function PublishPage() {
               )}
 
               {isVehicleCategory && (
-                <div className="bg-slate-50 p-5 rounded-xl border border-gray-200 animate-fade-in shadow-inner">
-                  <h3 className="text-[#1a237e] font-black mb-4 text-sm uppercase tracking-wider">
-                    Detalles del Vehículo
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1 block">
-                        Marca
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ej: Toyota"
-                        value={brand}
-                        onChange={(e) => setBrand(e.target.value)}
-                        className="w-full rounded-lg bg-white border border-gray-200 p-3 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1 block">
-                        Modelo
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ej: Corolla"
-                        value={model}
-                        onChange={(e) => setModel(e.target.value)}
-                        className="w-full rounded-lg bg-white border border-gray-200 p-3 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1 block">
-                        Año
-                      </label>
-                      <input
-                        type="number"
-                        placeholder="Ej: 2020"
-                        value={year}
-                        onChange={(e) => setYear(e.target.value)}
-                        className="w-full rounded-lg bg-white border border-gray-200 p-3 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1 block">
-                        Kilómetros
-                      </label>
-                      <input
-                        type="number"
-                        placeholder="Ej: 45000"
-                        value={mileage}
-                        onChange={(e) => setMileage(e.target.value)}
-                        className="w-full rounded-lg bg-white border border-gray-200 p-3 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none transition-all"
-                      />
-                    </div>
-                  </div>
-                </div>
+                <VehicleSpecsSection
+                  brand={brand}
+                  model={model}
+                  year={year}
+                  mileage={mileage}
+                  onBrandChange={setBrand}
+                  onModelChange={setModel}
+                  onYearChange={setYear}
+                  onMileageChange={setMileage}
+                />
               )}
 
               <div className="space-y-5">
