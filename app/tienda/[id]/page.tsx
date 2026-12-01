@@ -1,254 +1,359 @@
-// src/app/tienda/[id]/page.tsx
+// app/tienda/[id]/page.tsx
 import { Metadata } from 'next';
 import Link from 'next/link';
-import ProductCard from '../../../components/ProductCard';
+import StoreAvatar from '../../../components/StoreAvatar';
+import StoreCatalogClient from './StoreCatalogClient';
 
-// --- TIPOS ---
 type ProfessionalProfile = {
-    profession: string | null;
-    biography: string | null;
-    experienceYears: number | null;
-    education: string | null;
-    certifications: string[];
+  profession: string | null;
+  biography: string | null;
+  experienceYears: number | null;
+  education: string | null;
+  certifications: string[];
+};
+
+type ReviewItem = {
+  id: string;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+  reviewer: { name: string | null; avatarUrl?: string | null };
 };
 
 type StoreOwner = {
-    id: string;
-    name: string | null;
-    professionalProfile: ProfessionalProfile | null;
+  id: string;
+  name: string | null;
+  avatarUrl?: string | null;
+  ratingAverage?: number;
+  totalReviews?: number;
+  createdAt?: string;
+  professionalProfile: ProfessionalProfile | null;
+  reviewsReceived?: ReviewItem[];
 };
 
-type Store = {
-    id: string;
-    name: string;
-    description: string | null;
-    logoUrl: string | null;
-    bannerUrl: string | null;
-    type: string;
-    createdAt: string;
-    ratingAverage: number | null;
-    totalReviews: number;
-    owner: StoreOwner;
-    products: any[];
+type StoreData = {
+  id: string;
+  name: string;
+  description: string | null;
+  logoUrl: string | null;
+  bannerUrl: string | null;
+  type: string;
+  isMerchantVerified?: boolean;
+  createdAt: string;
+  ratingAverage: number | null;
+  totalReviews: number;
+  totalSales?: number;
+  effectiveRatingAverage?: number;
+  effectiveTotalReviews?: number;
+  effectiveTotalSales?: number;
+  address?: {
+    city: string;
+    province: string;
+  } | null;
+  owner: StoreOwner;
+  products: any[];
 };
 
-// --- FETCHER PARA SERVER COMPONENTS ---
-async function getStoreData(storeId: string): Promise<Store | null> {
-    try {
-        // Al ser Server Component, se comunica localmente con el backend por 127.0.0.1
-        const url = `http://127.0.0.1:3001/api/stores/${storeId}`;
-        const res = await fetch(url, { cache: 'no-store' });
-        
-        if (!res.ok) {
-            const errorText = await res.text();
-            console.error(`❌ [Next.js Server] Error HTTP ${res.status} al buscar tienda:`, errorText);
-            return null;
-        }
-        
-        return await res.json();
-    } catch (error) {
-        console.error("\n❌ [Next.js Error crítico] Falla de red al conectar con el backend:", error);
-        return null;
-    }
-}
+const API_ORIGIN =
+  process.env.NEXT_PUBLIC_API_URL || 'https://mosstall-desa-production.up.railway.app/api';
 
-// --- METADATA DINÁMICA (SEO) ---
-export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
-    const resolvedParams = await params;
-    const store = await getStoreData(resolvedParams.id);
-    
-    if (!store) {
-        return { title: 'Tienda no encontrada | Mission Vende' };
+async function getStoreData(storeIdentifier: string): Promise<StoreData | null> {
+  try {
+    const cleanId = encodeURIComponent(storeIdentifier.trim());
+    const url = `${API_ORIGIN.replace(/\/$/, '')}/stores/public/${cleanId}`;
+    const res = await fetch(url, { cache: 'no-store' });
+
+    if (!res.ok) {
+      return null;
     }
 
-    return {
-        title: `${store.name} | Mission Vende`,
-        description: store.description 
-            ? store.description.substring(0, 160)
-            : `Descubre el catálogo de ${store.name} en Mission Vende.`,
-    };
+    return await res.json();
+  } catch (error) {
+    console.error('[Next.js Server] Falla al cargar tienda pública:', error);
+    return null;
+  }
 }
 
-// --- RENDERIZADO DEL SERVIDOR ---
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const resolvedParams = await params;
+  const store = await getStoreData(resolvedParams.id);
+
+  if (!store) {
+    return { title: 'Tienda no encontrada | Mission Vende' };
+  }
+
+  const title = `${store.name} | Tienda Oficial en Mission Vende`;
+  const description = store.description
+    ? store.description.substring(0, 160)
+    : `Explorá el catálogo de ${store.name} con compra protegida en Mission Vende.`;
+
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      siteName: 'Mission Vende',
+      ...(store.logoUrl ? { images: [{ url: store.logoUrl, alt: store.name }] } : {}),
+    },
+  };
+}
+
 export default async function StorePage({ params }: { params: Promise<{ id: string }> }) {
-    const resolvedParams = await params;
-    const store = await getStoreData(resolvedParams.id);
+  const resolvedParams = await params;
+  const store = await getStoreData(resolvedParams.id);
 
-    if (!store) {
-        return (
-            <div className="min-h-screen bg-slate-50 flex items-center justify-center font-sans">
-                <div className="border-dashed border-2 border-[#d50000]/30 bg-[#d50000]/5 p-8 rounded-3xl m-8 text-center max-w-md shadow-sm">
-                    <span className="text-5xl block mb-4">🏪</span>
-                    <h2 className="text-[#d50000] font-black text-xl mb-2">Tienda Inaccesible</h2>
-                    <p className="text-gray-600 text-sm font-medium">Esta tienda no existe, fue eliminada, o el servidor no pudo conectarse.</p>
-                    <Link href="/" className="mt-6 inline-block bg-[#1a237e] text-white px-6 py-2 rounded-xl font-bold">Volver al inicio</Link>
-                </div>
-            </div>
-        );
-    }
-
-    // Helpers
-    const isService = store.type === 'SERVICE_PROFESSIONAL';
-    const isDigital = store.type === 'DIGITAL_CREATOR';
-    const isProduct = store.type === 'PRODUCT_STORE';
-    const profProfile = store.owner.professionalProfile;
-
+  if (!store) {
     return (
-        <main className="min-h-screen bg-slate-50 text-gray-900 pb-20 font-sans">
-            
-            {/* --- HERO BANNER (CABECERA ESTÉTICA) --- */}
-            <div className="relative w-full h-[300px] md:h-[350px] overflow-hidden shadow-md">
-                {/* Degradado dinámico basado en el tipo de tienda */}
-                <div className={`absolute inset-0 bg-gradient-to-r ${
-                    isProduct ? 'from-[#1a237e] via-blue-800 to-indigo-900' : 
-                    isService ? 'from-slate-800 via-gray-800 to-[#1a237e]' : 
-                    'from-[#311b92] via-purple-800 to-[#d50000]/80'
-                } z-0`}></div>
-                
-                {/* Brillos decorativos */}
-                <div className="absolute top-0 right-0 w-96 h-96 bg-white opacity-10 rounded-full blur-3xl z-0 pointer-events-none transform translate-x-1/3 -translate-y-1/3"></div>
-                <div className="absolute bottom-0 left-0 w-72 h-72 bg-blue-400 opacity-20 rounded-full blur-2xl z-0 pointer-events-none transform -translate-x-1/4 translate-y-1/4"></div>
-
-                {/* Si la tienda tiene banner, lo superponemos sutilmente */}
-                {store.bannerUrl && (
-                    <img 
-                        src={store.bannerUrl} 
-                        alt={`Banner de ${store.name}`} 
-                        className="absolute inset-0 w-full h-full object-cover mix-blend-overlay opacity-40 z-0"
-                    />
-                )}
-            </div>
-
-            {/* --- CONTENIDO PRINCIPAL --- */}
-            <div className="container mx-auto max-w-6xl px-4 relative z-10 -mt-24 md:-mt-32">
-                
-                {/* Panel de Información Superior */}
-                <div className="bg-white rounded-[2rem] p-6 md:p-10 shadow-xl border border-gray-100 flex flex-col md:flex-row gap-8 items-center md:items-start mb-10">
-                    
-                    {/* Logo / Avatar de la tienda */}
-                    <div className="w-32 h-32 md:w-40 md:h-40 shrink-0 bg-white rounded-3xl shadow-lg border-4 border-white flex items-center justify-center text-5xl font-black text-[#1a237e] overflow-hidden z-20">
-                        {store.logoUrl ? (
-                            <img src={store.logoUrl} alt={store.name} className="w-full h-full object-cover" />
-                        ) : (
-                            store.name.charAt(0).toUpperCase()
-                        )}
-                    </div>
-
-                    <div className="flex-grow text-center md:text-left mt-2 md:mt-4">
-                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                            <div>
-                                <span className="text-xs font-black text-gray-400 uppercase tracking-widest mb-1 block">
-                                    {isProduct && '🛍️ Tienda de Productos'}
-                                    {isService && '🛠️ Servicios Profesionales'}
-                                    {isDigital && '💻 Creador Digital'}
-                                </span>
-                                <h1 className="text-3xl md:text-5xl font-black text-gray-900 tracking-tight">{store.name}</h1>
-                            </div>
-                            
-                            {/* Propietario */}
-                            <Link href={`/profile/${store.owner.id}`} className="inline-flex items-center gap-2 bg-slate-50 hover:bg-blue-50 border border-gray-200 hover:border-blue-200 px-4 py-2 rounded-xl transition-colors group">
-                                <span className="text-sm font-medium text-gray-500">De:</span>
-                                <span className="text-sm font-black text-[#1a237e] group-hover:underline">{store.owner.name}</span>
-                                <span className="text-gray-400 group-hover:translate-x-1 transition-transform">&rarr;</span>
-                            </Link>
-                        </div>
-
-                        {store.description && (
-                            <p className="mt-4 text-gray-600 font-medium leading-relaxed max-w-3xl">
-                                {store.description}
-                            </p>
-                        )}
-
-                        <div className="flex flex-wrap items-center justify-center md:justify-start gap-4 mt-6">
-                            <span className="text-sm font-bold text-gray-500 bg-gray-100 px-4 py-2 rounded-lg">
-                                📅 Creada en {new Date(store.createdAt).getFullYear()}
-                            </span>
-                            <span className="text-sm font-black text-blue-800 bg-blue-100 px-4 py-2 rounded-lg shadow-sm">
-                                📦 {store.products.length} publicaciones
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-                    
-                    {/* --- COLUMNA IZQUIERDA: Filtros e Info Extra --- */}
-                    <div className="lg:col-span-1 space-y-6">
-                        
-                        {/* Bloque de Perfil Profesional (Solo para Servicios) */}
-                        {isService && profProfile && (
-                            <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm">
-                                <h3 className="text-lg font-black text-gray-900 mb-4 border-b border-gray-100 pb-3 flex items-center gap-2">
-                                    🎓 Respaldo Profesional
-                                </h3>
-                                {profProfile.profession && (
-                                    <p className="text-sm font-bold text-[#1a237e] mb-2">{profProfile.profession}</p>
-                                )}
-                                {profProfile.education && (
-                                    <p className="text-sm text-gray-600 mb-3"><span className="font-bold text-gray-800">Formación:</span> {profProfile.education}</p>
-                                )}
-                                {profProfile.experienceYears && (
-                                    <p className="text-sm text-gray-600 mb-4"><span className="font-bold text-gray-800">Experiencia:</span> {profProfile.experienceYears} años</p>
-                                )}
-                                {profProfile.certifications && profProfile.certifications.length > 0 && (
-                                    <div className="mt-2">
-                                        <p className="text-xs font-bold text-gray-500 uppercase tracking-widest mb-2">Matrículas / Certificados</p>
-                                        <div className="grid grid-cols-2 gap-2">
-                                            {profProfile.certifications.slice(0, 2).map((cert, idx) => (
-                                                <div key={idx} className="aspect-video bg-gray-100 rounded-lg overflow-hidden border border-gray-200">
-                                                    <img src={cert} alt="Certificación" className="w-full h-full object-cover" />
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm sticky top-24">
-                            <h3 className="text-lg font-black text-gray-900 mb-4 flex items-center gap-2">
-                                ⭐ Reputación de Tienda
-                            </h3>
-                            <div className="text-center py-6 bg-slate-50 rounded-2xl border border-gray-100">
-                                <span className="text-4xl font-black text-gray-900 block mb-1">
-                                    {store.ratingAverage ? store.ratingAverage.toFixed(1) : '-'}
-                                </span>
-                                <div className="flex justify-center text-yellow-400 text-sm mb-2">
-                                    {'★'.repeat(Math.round(store.ratingAverage || 0))}
-                                    <span className="text-gray-300">{'★'.repeat(5 - Math.round(store.ratingAverage || 0))}</span>
-                                </div>
-                                <p className="text-xs font-bold text-gray-500">
-                                    {store.totalReviews} calificaciones
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* --- COLUMNA DERECHA: Catálogo --- */}
-                    <div className="lg:col-span-3">
-                        <div className="mb-6 flex items-center justify-between border-b border-gray-200 pb-4">
-                            <h2 className="text-2xl font-black text-gray-900">
-                                {isService ? 'Servicios Disponibles' : 'Catálogo Activo'}
-                            </h2>
-                        </div>
-
-                        {store.products.length === 0 ? (
-                            <div className="text-center py-20 bg-white rounded-3xl border border-dashed border-gray-200">
-                                <p className="text-5xl mb-4">🏜️</p>
-                                <p className="text-xl font-bold text-gray-800 mb-2">Vidriera vacía</p>
-                                <p className="text-gray-500 font-medium">Esta tienda aún no tiene publicaciones activas.</p>
-                            </div>
-                        ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
-                                {store.products.map(product => (
-                                    <ProductCard key={product.id} product={product} />
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                </div>
-            </div>
-        </main>
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center font-sans px-4">
+        <div className="border border-slate-200 bg-white p-8 md:p-10 rounded-3xl text-center max-w-md shadow-sm">
+          <span className="text-5xl block mb-4">🏪</span>
+          <h2 className="text-slate-900 font-black text-xl mb-2">
+            No encontramos esta tienda
+          </h2>
+          <p className="text-slate-600 text-sm font-medium leading-relaxed">
+            Es posible que el enlace haya cambiado o que el comercio no esté disponible en este
+            momento.
+          </p>
+          <Link
+            href="/"
+            className="mt-6 inline-block bg-[#1a237e] hover:bg-[#121858] text-white px-6 py-3 rounded-xl font-black text-sm transition-colors"
+          >
+            Explorar catálogo principal
+          </Link>
+        </div>
+      </div>
     );
+  }
+
+  const isService = store.type === 'SERVICE_PROFESSIONAL';
+  const isDigital = store.type === 'DIGITAL_CREATOR';
+  const isProduct = store.type === 'PRODUCT_STORE';
+  const profProfile = store.owner.professionalProfile;
+
+  const ratingAvg = Number(
+    store.effectiveRatingAverage ?? store.ratingAverage ?? store.owner.ratingAverage ?? 0
+  );
+  const reviewsCount = Number(
+    store.effectiveTotalReviews ?? store.totalReviews ?? store.owner.totalReviews ?? 0
+  );
+  const salesCount = Number(store.effectiveTotalSales ?? store.totalSales ?? 0);
+  const locationLabel = store.address
+    ? `${store.address.city}, ${store.address.province}`
+    : 'Misiones, Argentina';
+  const recentReviews = store.owner.reviewsReceived || [];
+
+  return (
+    <main className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
+      {/* Cabecera Institucional */}
+      <div className="relative w-full h-44 md:h-56 overflow-hidden bg-gradient-to-r from-[#1a237e] via-[#1e3a8a] to-[#0f172a]">
+        <div className="absolute -top-24 -right-24 w-80 h-80 bg-white/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 -left-24 w-72 h-72 bg-blue-400/15 rounded-full blur-2xl pointer-events-none" />
+        {store.bannerUrl && (
+          <img
+            src={store.bannerUrl}
+            alt={`Portada de ${store.name}`}
+            className="absolute inset-0 w-full h-full object-cover mix-blend-overlay opacity-45"
+          />
+        )}
+      </div>
+
+      <div className="container mx-auto max-w-6xl px-4 relative z-10 -mt-20 md:-mt-24">
+        {/* Tarjeta Principal del Comercio */}
+        <div className="bg-white rounded-3xl p-6 md:p-9 shadow-md border border-slate-200/80 mb-8">
+          <div className="flex flex-col md:flex-row gap-6 md:gap-8 items-center md:items-start">
+            <StoreAvatar
+              logoUrl={store.logoUrl}
+              name={store.name}
+              size="xl"
+              shape="rounded"
+              className="border-4 border-white shadow-lg"
+            />
+
+            <div className="flex-1 text-center md:text-left min-w-0">
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 mb-2">
+                <span className="text-[11px] font-black text-[#1a237e] bg-indigo-50 border border-indigo-100 px-3 py-1 rounded-full uppercase tracking-wider">
+                  {isProduct && '🛍️ Tienda Oficial'}
+                  {isService && '🛠️ Servicios Profesionales'}
+                  {isDigital && '💻 Creador Digital'}
+                </span>
+
+                {store.isMerchantVerified && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                    ✓ Comercio Verificado
+                  </span>
+                )}
+
+                <span className="text-xs font-semibold text-slate-500 bg-slate-100 px-3 py-1 rounded-full">
+                  📍 {locationLabel}
+                </span>
+              </div>
+
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <h1 className="text-2xl sm:text-4xl font-black text-slate-900 tracking-tight">
+                  {store.name}
+                </h1>
+
+                <Link
+                  href={`/profile/${store.owner.id}`}
+                  className="inline-flex items-center justify-center gap-2 bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-4 py-2 rounded-xl transition-colors text-xs font-bold text-slate-700 shrink-0"
+                >
+                  <span className="text-slate-400">Titular:</span>
+                  <span className="text-[#1a237e] font-black">
+                    {store.owner.name || 'Ver perfil'}
+                  </span>
+                  <span>→</span>
+                </Link>
+              </div>
+
+              {store.description && (
+                <p className="mt-3 text-slate-600 font-medium text-sm md:text-base leading-relaxed max-w-3xl">
+                  {store.description}
+                </p>
+              )}
+
+              {/* Indicadores de Confianza y Reputación */}
+              <div className="grid grid-cols-3 gap-3 sm:max-w-lg mt-6 pt-5 border-t border-slate-100">
+                <div className="bg-slate-50 rounded-2xl p-3 text-center border border-slate-100">
+                  <span className="text-lg sm:text-xl font-black text-slate-900 block">
+                    {reviewsCount > 0 ? `${ratingAvg.toFixed(1)} ★` : 'Nuevo'}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {reviewsCount > 0
+                      ? `${reviewsCount} ${reviewsCount === 1 ? 'opinión' : 'opiniones'}`
+                      : 'Sin reseñas aún'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-50 rounded-2xl p-3 text-center border border-slate-100">
+                  <span className="text-lg sm:text-xl font-black text-emerald-700 block">
+                    {salesCount > 0 ? `+${salesCount}` : '0'}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {salesCount === 1 ? 'Venta concreta' : 'Ventas concretas'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-50 rounded-2xl p-3 text-center border border-slate-100">
+                  <span className="text-lg sm:text-xl font-black text-[#1a237e] block">
+                    {store.products.length}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {store.products.length === 1 ? 'Publicación' : 'Publicaciones'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Layout de Vidriera: Sidebar de Confianza + Catálogo */}
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 items-start">
+          <aside className="lg:col-span-1 space-y-6">
+            {/* Respaldo profesional si corresponde */}
+            {isService && profProfile && (
+              <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-3">
+                <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-3">
+                  🎓 Respaldo Profesional
+                </h2>
+                {profProfile.profession && (
+                  <p className="text-sm font-bold text-[#1a237e]">{profProfile.profession}</p>
+                )}
+                {profProfile.education && (
+                  <p className="text-xs text-slate-600">
+                    <span className="font-bold text-slate-800">Formación:</span>{' '}
+                    {profProfile.education}
+                  </p>
+                )}
+                {profProfile.experienceYears && (
+                  <p className="text-xs text-slate-600">
+                    <span className="font-bold text-slate-800">Experiencia:</span>{' '}
+                    {profProfile.experienceYears} años
+                  </p>
+                )}
+                {profProfile.certifications && profProfile.certifications.length > 0 && (
+                  <div className="pt-1">
+                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                      Credenciales
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {profProfile.certifications.slice(0, 4).map((cert, idx) => (
+                        <div
+                          key={idx}
+                          className="aspect-video bg-slate-100 rounded-lg overflow-hidden border border-slate-200"
+                        >
+                          <img src={cert} alt="Certificado" className="w-full h-full object-cover" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Garantía Mission Vende */}
+            <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-3">
+              <div className="flex items-center gap-2 text-[#1a237e] font-black text-sm">
+                <span>🛡️</span>
+                <span>Compra Protegida</span>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed font-medium">
+                Pagás dentro de Mission Vende y el dinero permanece resguardado en fideicomiso hasta
+                que recibís tu compra conforme.
+              </p>
+              <p className="text-[11px] text-slate-400 font-bold">
+                Comercio activo desde {new Date(store.createdAt).getFullYear()}
+              </p>
+            </div>
+
+            {/* Últimas opiniones */}
+            {recentReviews.length > 0 && (
+              <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+                <h2 className="text-sm font-black text-slate-900 uppercase tracking-wider">
+                  Opiniones recientes
+                </h2>
+                <div className="space-y-3">
+                  {recentReviews.slice(0, 4).map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black text-slate-800 truncate">
+                          {rev.reviewer?.name || 'Comprador'}
+                        </span>
+                        <span className="text-amber-500 text-xs font-bold shrink-0">
+                          {'★'.repeat(rev.rating)}
+                        </span>
+                      </div>
+                      {rev.comment && (
+                        <p className="text-xs text-slate-600 italic line-clamp-3">
+                          "{rev.comment}"
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
+
+          {/* Catálogo con buscador y filtros */}
+          <section className="lg:col-span-3 space-y-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                {isService ? 'Servicios Disponibles' : 'Catálogo de la Tienda'}
+              </h2>
+            </div>
+
+            <StoreCatalogClient products={store.products} isService={isService} />
+          </section>
+        </div>
+      </div>
+    </main>
+  );
 }

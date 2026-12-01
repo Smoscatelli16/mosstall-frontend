@@ -1,11 +1,22 @@
 // app/product/[productId]/types.ts
 import type { CurrencyCode } from '../../../lib/currency';
 
+export type SellerReview = {
+  id: string;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+  reviewer: { name: string | null; avatarUrl?: string | null };
+};
+
 export type StoreOwner = {
   id: string;
   name: string | null;
   email?: string;
   avatarUrl?: string | null;
+  ratingAverage?: number;
+  totalReviews?: number;
+  reviewsReceived?: SellerReview[];
 };
 
 export type StoreInfo = {
@@ -13,10 +24,15 @@ export type StoreInfo = {
   name: string;
   logoUrl?: string | null;
   type: string;
+  isMerchantVerified?: boolean;
   ratingAverage: number;
   totalReviews: number;
   totalSales: number;
   isMpConnected?: boolean;
+  address?: {
+    city: string;
+    province: string;
+  } | null;
   owner: StoreOwner;
   ownerId: string;
 };
@@ -51,6 +67,7 @@ export type Product = {
   year?: number | null;
   mileage?: number | null;
   stock: number;
+  soldCount?: number;
   questions: Question[];
   category?: { name: string };
   suggestedCategory?: string | null;

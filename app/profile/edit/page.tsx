@@ -11,8 +11,9 @@ import {
   getStoredUser,
   saveSession,
 } from '../../../lib/authSession';
-import { uploadImageAsset } from '../../../lib/imageUpload';
+import { ManualCropRegion, uploadImageAsset } from '../../../lib/imageUpload';
 import { useToast } from '../../../components/ui/ToastProvider';
+import AvatarCropModal from '../../../components/AvatarCropModal';
 import ProfessionalProfileSection, {
   ProfessionalProfileFormData,
 } from './components/ProfessionalProfileSection';
@@ -25,12 +26,12 @@ export default function EditProfilePage() {
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
 
-  // Foto de perfil (Task 61B.2)
+  // Foto de perfil + encuadre manual (Tasks 61B.2 y 62B.3)
   const [userName, setUserName] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
-  // Datos iniciales para los subcomponentes
   const [initialProfile, setInitialProfile] = useState<ProfessionalProfileFormData>({
     profession: '',
     biography: '',
@@ -97,13 +98,23 @@ export default function EditProfilePage() {
     void fetchAll();
   }, [router, toast]);
 
-  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      toast.warning('Formato no soportado. Usá una imagen JPG, PNG o WebP.');
+      return;
+    }
+
+    setPendingAvatarFile(file);
+  };
+
+  const handleConfirmAvatarCrop = async (file: File, cropRegion: ManualCropRegion) => {
     setUploadingAvatar(true);
     try {
-      const uploadedUrl = await uploadImageAsset(file, 'user-avatars');
+      const uploadedUrl = await uploadImageAsset(file, 'user-avatars', cropRegion);
       const res = await authFetch(`${API_BASE}/user/avatar`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -117,12 +128,12 @@ export default function EditProfilePage() {
       if (data.user) {
         saveSession({ user: data.user });
       }
+      setPendingAvatarFile(null);
       toast.success('Foto de perfil actualizada correctamente.');
     } catch (err: any) {
       toast.error(err?.message || 'No se pudo subir la imagen.');
     } finally {
       setUploadingAvatar(false);
-      e.target.value = '';
     }
   };
 
@@ -138,8 +149,15 @@ export default function EditProfilePage() {
     <div className="min-h-screen bg-slate-50 text-gray-900 p-4 md:p-8 font-sans">
       <Script src="https://upload-widget.cloudinary.com/global/all.js" />
 
+      <AvatarCropModal
+        file={pendingAvatarFile}
+        isUploading={uploadingAvatar}
+        onCancel={() => !uploadingAvatar && setPendingAvatarFile(null)}
+        onConfirm={handleConfirmAvatarCrop}
+      />
+
       <div className="max-w-4xl mx-auto bg-white rounded-3xl border border-gray-100 p-6 md:p-12 shadow-sm space-y-12">
-        {/* SECCIÓN 0: FOTO DE PERFIL (TASK 61B.2) */}
+        {/* SECCIÓN 0: FOTO DE PERFIL */}
         <section className="flex flex-col sm:flex-row items-center gap-6 pb-8 border-b border-gray-100">
           <div className="h-24 w-24 rounded-full bg-[#1a237e] text-white overflow-hidden border-2 border-slate-200 flex items-center justify-center shrink-0">
             {avatarUrl ? (
@@ -155,8 +173,8 @@ export default function EditProfilePage() {
               {userName || 'Tu Perfil en Mission Vende'}
             </h1>
             <p className="text-sm text-gray-500 font-medium mt-1">
-              Subí una foto cuadrada (JPG, PNG o WebP). Se comprime automáticamente antes de
-              guardarse.
+              Subí una foto (JPG, PNG o WebP). Podrás encuadrar tu rostro y ajustar el zoom antes de
+              guardarla.
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-3">
               <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white text-xs font-bold cursor-pointer transition-colors">
@@ -164,7 +182,7 @@ export default function EditProfilePage() {
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
-                  onChange={handleAvatarFileChange}
+                  onChange={handleAvatarFileSelect}
                   disabled={uploadingAvatar}
                   className="hidden"
                 />
@@ -176,7 +194,7 @@ export default function EditProfilePage() {
         {/* SECCIÓN A: PERFIL PROFESIONAL (PÚBLICO) */}
         <ProfessionalProfileSection userId={userId} initialProfile={initialProfile} />
 
-        {/* SECCIÓN B: BILLETERA DE CUENTAS DE COBRO GUARDADAS (TASK 61B.3) */}
+        {/* SECCIÓN B: BILLETERA DE CUENTAS DE COBRO GUARDADAS */}
         <BankAccountsSection
           initialAccounts={initialBankAccounts}
           defaultHolderName={userName}

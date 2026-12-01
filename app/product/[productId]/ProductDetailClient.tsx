@@ -1,7 +1,7 @@
 // app/product/[productId]/ProductDetailClient.tsx
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ConfirmActionModal from '../../../components/ConfirmActionModal';
@@ -28,6 +28,7 @@ const getUserIdFromToken = () => {
 
 export default function ProductDetailClient({ initialProduct, productId }: ProductDetailClientProps) {
   const router = useRouter();
+  const reviewsSectionRef = useRef<HTMLDivElement>(null);
 
   const [product, setProduct] = useState<Product | null>(initialProduct);
   const [loading, setLoading] = useState(!initialProduct);
@@ -79,6 +80,10 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
 
     void fetchAndSetProduct();
   }, [productId, initialProduct]);
+
+  const scrollToReviews = () => {
+    reviewsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const requestPurchase = () => {
     if (isPurchasing || isRedirecting) return;
@@ -170,11 +175,11 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     );
   }
 
-  const productCurrency: CurrencyCode =
-    (product as Product & { currency?: CurrencyCode }).currency === 'USD' ? 'USD' : 'ARS';
+  const productCurrency: CurrencyCode = product.currency === 'USD' ? 'USD' : 'ARS';
   const isUsd = productCurrency === 'USD';
   const showPrice = product.price > 0;
   const isService = product.type === 'SERVICIO';
+  const isPhysicalProduct = product.type === 'PRODUCTO';
   const priceDisplay = showPrice
     ? formatProductPrice(product.price, productCurrency)
     : isService
@@ -190,23 +195,44 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   const isOwner = currentUserId === product.store?.owner?.id;
 
   const visibleStoreName = product.store?.name || product.store?.owner?.name || 'Tienda Oficial';
-  const storeLogoUrl = (product.store as { logoUrl?: string | null } | undefined)?.logoUrl;
+  const storeLogoUrl = product.store?.logoUrl;
+  const storeId = product.store?.id || product.storeId;
+  const storeLocation = product.store?.address
+    ? `${product.store.address.city}, ${product.store.address.province}`
+    : 'Posadas, Misiones';
+
+  const conditionLabel =
+    product.condition === 'NUEVO'
+      ? 'Nuevo'
+      : product.condition === 'USADO'
+        ? 'Usado'
+        : isService
+          ? 'Servicio profesional'
+          : 'Infoproducto digital';
+
+  const soldCount = Number(product.soldCount || 0);
+  const storeTotalSales = Number(product.store?.totalSales || 0);
+  const ratingAverage = Number(product.store?.ratingAverage || 0);
+  const totalReviews = Number(product.store?.totalReviews || 0);
+  const sellerReviews = product.store?.owner?.reviewsReceived || [];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
-      <main className="container mx-auto px-4 py-4 md:py-5 max-w-6xl">
-        <div className="text-xs text-slate-500 mb-3 flex items-center gap-2 font-medium">
+    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-16">
+      <main className="container mx-auto px-4 py-4 md:py-6 max-w-6xl">
+        {/* Breadcrumb */}
+        <div className="text-xs text-slate-500 mb-3 flex items-center gap-2 font-medium overflow-x-auto whitespace-nowrap">
           <Link href="/" className="hover:text-[#1a237e] transition-colors">
             Inicio
           </Link>
           <span>/</span>
           <span className="text-[#1a237e] font-bold">{product.category?.name || 'Otros'}</span>
           {product.suggestedCategory && (
-            <span className="text-slate-400 italic ml-1">({product.suggestedCategory})</span>
+            <span className="text-slate-400 italic">({product.suggestedCategory})</span>
           )}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Columna Izquierda: Galería (Swipe táctil + contador 1/6 en móvil, lupa + thumbs en desktop) */}
           <ProductGallery
             images={product.images}
             title={product.title}
@@ -214,64 +240,118 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
             onSelectImage={setSelectedImage}
           />
 
+          {/* Columna Derecha: Jerarquía Psicológica estilo Mercado Libre */}
           <div className="lg:col-span-6 space-y-4">
-            <div className="bg-white p-5 lg:p-6 rounded-2xl shadow-sm border border-slate-200">
-              <div className="flex items-center gap-2.5 mb-2.5 flex-wrap">
+            <div className="bg-white p-5 lg:p-7 rounded-2xl shadow-sm border border-slate-200">
+              {/* 1. Línea superior sutil: Condición | Vendidos */}
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-semibold mb-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span>{conditionLabel}</span>
+                  {(soldCount > 0 || storeTotalSales > 0) && (
+                    <>
+                      <span className="text-slate-300">|</span>
+                      <span className="text-slate-600 font-bold">
+                        +{soldCount > 0 ? soldCount : storeTotalSales} vendidos
+                      </span>
+                    </>
+                  )}
+                </div>
+
                 <span
-                  className={`px-2.5 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wider ${
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${
                     product.status === 'DISPONIBLE'
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : 'bg-amber-100 text-amber-700'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-amber-50 text-amber-700 border border-amber-200'
                   }`}
                 >
                   {product.status}
                 </span>
-                <span className="text-slate-300 text-xs">|</span>
-                <span className="text-slate-500 text-[11px] font-bold uppercase tracking-wider">
-                  {product.type}
-                </span>
-                {isUsd && showPrice && (
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">
-                    Precio en Dólares (USD)
+              </div>
+
+              {/* 2. Título de la publicación */}
+              <h1 className="text-xl sm:text-2xl md:text-[26px] font-black text-slate-900 mb-2 leading-snug tracking-tight">
+                {product.title}
+              </h1>
+
+              {/* 3. Calificación y Estrellas (clickeables hacia opiniones) */}
+              <div className="mb-4">
+                {totalReviews > 0 ? (
+                  <button
+                    type="button"
+                    onClick={scrollToReviews}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-[#1a237e] transition-colors cursor-pointer"
+                  >
+                    <span className="text-slate-900 font-black">{ratingAverage.toFixed(1)}</span>
+                    <span className="text-[#1a237e] tracking-tighter text-sm">
+                      {'★'.repeat(Math.round(ratingAverage))}
+                      <span className="text-slate-300">
+                        {'★'.repeat(5 - Math.round(ratingAverage))}
+                      </span>
+                    </span>
+                    <span className="text-slate-500">({totalReviews})</span>
+                  </button>
+                ) : (
+                  <span className="text-xs font-medium text-slate-400">
+                    Sin calificaciones aún
                   </span>
                 )}
               </div>
 
-              <h1 className="text-2xl md:text-3xl font-black text-slate-900 mb-2 leading-tight tracking-tight">
-                {product.title}
-              </h1>
+              {/* 4. Bloque de Precio */}
+              <div className="pb-4 mb-4 border-b border-slate-100">
+                <div className="flex items-baseline gap-2.5 flex-wrap">
+                  <span className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
+                    {priceDisplay}
+                  </span>
+                  {isService && showPrice && (
+                    <span className="text-slate-500 text-xs font-semibold">/ estimado</span>
+                  )}
+                  {isUsd && showPrice && (
+                    <span className="px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      Dólares (USD)
+                    </span>
+                  )}
+                </div>
 
-              <div className="flex items-baseline gap-2 mb-4">
-                <span className="text-3xl md:text-4xl font-black text-[#1a237e] tracking-tight">
-                  {priceDisplay}
-                </span>
-                {isService && (
-                  <span className="text-slate-500 text-sm font-medium">/ estimado</span>
+                {!isUsd && showPrice && (
+                  <p className="text-xs text-emerald-700 font-bold mt-1.5 flex items-center gap-1.5">
+                    <span>🛡️</span>
+                    <span>Pagás con Compra Protegida en Fideicomiso Mission Vende</span>
+                  </p>
                 )}
               </div>
 
-              <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200/80 mb-4 transition-colors hover:border-[#1a237e]/30">
-                <StoreAvatar
-                  logoUrl={storeLogoUrl}
-                  name={visibleStoreName}
-                  size="sm"
-                  shape="circle"
-                />
-                <div className="min-w-0">
-                  <p className="text-[10px] text-slate-500 uppercase font-bold tracking-widest">
-                    Publicado por
-                  </p>
-                  <Link
-                    href={`/profile/${product.store?.owner?.id}`}
-                    className="text-slate-900 font-bold text-base hover:text-[#1a237e] transition-colors block truncate"
-                  >
-                    {visibleStoreName}
-                  </Link>
-                </div>
+              {/* Logística / Entrega y Stock disponible */}
+              <div className="space-y-2.5 mb-5">
+                {isPhysicalProduct && (
+                  <div className="flex items-start gap-2.5 text-xs">
+                    <span className="text-base leading-none mt-0.5">🚚</span>
+                    <div>
+                      <p className="font-bold text-slate-800">
+                        Envío local con Neo Mandados o retiro en comercio
+                      </p>
+                      <p className="text-slate-500 font-medium">
+                        Cotización automática por distancia en {storeLocation} al finalizar la compra.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {isPhysicalProduct && product.status === 'DISPONIBLE' && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-black text-slate-900">Stock disponible:</span>
+                    <span className="text-slate-600 font-bold">
+                      {product.stock === 1
+                        ? '¡Última unidad disponible!'
+                        : `${product.stock} unidades disponibles`}
+                    </span>
+                  </div>
+                )}
               </div>
 
+              {/* Especificaciones de Vehículo si aplica */}
               {hasSpecs && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 mb-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 mb-5">
                   {product.brand && (
                     <div className="flex flex-col">
                       <span className="text-[10px] text-slate-500 uppercase font-bold">Marca</span>
@@ -301,8 +381,9 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 </div>
               )}
 
+              {/* Botón Principal de Acción */}
               {isOwner ? (
-                <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-center">
+                <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-center mb-5">
                   <p className="text-[#1a237e] font-black text-sm">Esta es tu publicación</p>
                   <p className="text-xs text-[#1a237e]/75 font-medium">
                     No puedes comprar tu propio producto.
@@ -310,26 +391,28 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 </div>
               ) : (
                 product.status === 'DISPONIBLE' && (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2.5 mb-5">
                     {canBuyDirectly ? (
                       <button
+                        type="button"
                         onClick={requestPurchase}
                         disabled={isPurchasing || isRedirecting}
-                        className="w-full bg-[#1a237e] hover:bg-[#121858] text-white font-black py-3 rounded-xl text-base shadow-md shadow-[#1a237e]/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-wait"
+                        className="w-full bg-[#1a237e] hover:bg-[#121858] text-white font-black py-3.5 rounded-xl text-base shadow-md shadow-[#1a237e]/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-wait"
                       >
                         {isRedirecting
                           ? 'Redirigiendo...'
                           : isUsd
                             ? 'Acordar pago / Contactar al vendedor'
-                            : 'Comprar Ahora'}
+                            : 'Comprar ahora'}
                       </button>
                     ) : (
                       <button
+                        type="button"
                         onClick={requestContact}
                         disabled={isPurchasing || isRedirecting}
-                        className="w-full bg-[#1a237e] hover:bg-[#121858] text-white font-black py-3 rounded-xl text-base shadow-md shadow-[#1a237e]/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-wait"
+                        className="w-full bg-[#1a237e] hover:bg-[#121858] text-white font-black py-3.5 rounded-xl text-base shadow-md shadow-[#1a237e]/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-wait"
                       >
-                        {isRedirecting ? 'Enviando...' : 'Contratar Servicio'}
+                        {isRedirecting ? 'Enviando...' : 'Contratar servicio'}
                       </button>
                     )}
 
@@ -347,10 +430,63 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                   </div>
                 )
               )}
+
+              {/* Tarjeta del Vendedor / Tienda con enlace funcional a "Visitar tienda" */}
+              <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <StoreAvatar
+                      logoUrl={storeLogoUrl}
+                      name={visibleStoreName}
+                      size="md"
+                      shape="rounded"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Link
+                          href={storeId ? `/tienda/${storeId}` : `/profile/${product.store?.owner?.id}`}
+                          className="text-slate-900 font-black text-sm sm:text-base hover:text-[#1a237e] transition-colors truncate"
+                        >
+                          {visibleStoreName}
+                        </Link>
+                        {product.store?.isMerchantVerified && (
+                          <span className="text-[10px] font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full shrink-0">
+                            ✓ Verificada
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 font-medium truncate">
+                        📍 {storeLocation}
+                        {storeTotalSales > 0 ? ` · +${storeTotalSales} ventas` : ''}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  {storeId && (
+                    <Link
+                      href={`/tienda/${storeId}`}
+                      className="flex-1 text-center py-2.5 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 hover:border-[#1a237e]/40 text-[#1a237e] font-black text-xs transition-colors"
+                    >
+                      🏪 Visitar tienda
+                    </Link>
+                  )}
+                  {product.store?.owner?.id && (
+                    <Link
+                      href={`/profile/${product.store.owner.id}`}
+                      className="py-2.5 px-3.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 font-bold text-xs transition-colors shrink-0"
+                    >
+                      Ver titular
+                    </Link>
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-              <h3 className="text-base font-black text-slate-900 mb-2">Descripción</h3>
+            {/* Descripción */}
+            <div className="bg-white p-5 lg:p-6 rounded-2xl shadow-sm border border-slate-200">
+              <h2 className="text-base font-black text-slate-900 mb-2.5">Descripción</h2>
               <p className="text-slate-700 leading-relaxed whitespace-pre-line text-sm">
                 {product.description}
               </p>
@@ -358,6 +494,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           </div>
         </div>
 
+        {/* Sección de Preguntas y Respuestas */}
         <ProductQuestionsSection
           productId={productId}
           questions={product.questions}
@@ -366,6 +503,68 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           currentUserId={currentUserId}
         />
 
+        {/* Sección de Opiniones del Comercio (destino del scroll al tocar estrellas) */}
+        <div
+          ref={reviewsSectionRef}
+          id="opiniones-tienda"
+          className="mt-8 bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-200"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5 pb-4 border-b border-slate-100">
+            <div>
+              <h2 className="text-lg font-black text-slate-900">
+                Opiniones sobre {visibleStoreName}
+              </h2>
+              <p className="text-xs text-slate-500 font-medium">
+                Calificaciones verificadas de compradores en Mission Vende
+              </p>
+            </div>
+            {totalReviews > 0 && (
+              <div className="flex items-center gap-2 bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200/80">
+                <span className="text-xl font-black text-slate-900">
+                  {ratingAverage.toFixed(1)}
+                </span>
+                <span className="text-amber-500 text-sm">
+                  {'★'.repeat(Math.round(ratingAverage))}
+                </span>
+                <span className="text-xs text-slate-500 font-bold">
+                  ({totalReviews} {totalReviews === 1 ? 'opinión' : 'opiniones'})
+                </span>
+              </div>
+            )}
+          </div>
+
+          {sellerReviews.length === 0 ? (
+            <p className="text-sm text-slate-500 font-medium py-4 text-center">
+              Este comercio aún no recibió reseñas escritas.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {sellerReviews.map((rev) => (
+                <div
+                  key={rev.id}
+                  className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-slate-900">
+                      {rev.reviewer?.name || 'Comprador verificado'}
+                    </span>
+                    <span className="text-amber-500 text-xs font-bold">
+                      {'★'.repeat(rev.rating)}
+                    </span>
+                  </div>
+                  {rev.comment && (
+                    <p className="text-xs text-slate-600 leading-relaxed">&quot;{rev.comment}&quot;</p>
+                  )}
+                  <p className="text-[10px] text-slate-400 font-semibold">
+                    {new Date(rev.createdAt).toLocaleDateString('es-AR')}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Modales de Confirmación */}
         <ConfirmActionModal
           isOpen={pendingAction === 'PURCHASE'}
           title={isUsd ? 'Acordar operación en Dólares (USD)' : 'Confirmar compra'}

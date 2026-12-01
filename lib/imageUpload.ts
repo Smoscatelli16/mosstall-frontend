@@ -7,11 +7,23 @@ const CLOUDINARY_PRESET = 'mosstall_uploads';
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
+export interface ManualCropRegion {
+  sx: number;
+  sy: number;
+  sWidth: number;
+  sHeight: number;
+}
+
 export const compressImageToWebP = async (
   file: File,
-  options: { maxSize?: number; squareCrop?: boolean; quality?: number } = {}
+  options: {
+    maxSize?: number;
+    squareCrop?: boolean;
+    quality?: number;
+    cropRegion?: ManualCropRegion;
+  } = {}
 ): Promise<File> => {
-  const { maxSize = 512, squareCrop = true, quality = 0.85 } = options;
+  const { maxSize = 512, squareCrop = true, quality = 0.85, cropRegion } = options;
 
   if (!ALLOWED_TYPES.includes(file.type)) {
     throw new Error('Formato no soportado. Usá una imagen JPG, PNG o WebP.');
@@ -35,7 +47,22 @@ export const compressImageToWebP = async (
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Tu navegador no soporta el procesamiento de imágenes.');
 
-  if (squareCrop) {
+  if (cropRegion) {
+    const targetSide = Math.min(Math.round(Math.max(cropRegion.sWidth, cropRegion.sHeight)), maxSize);
+    canvas.width = Math.max(128, targetSide);
+    canvas.height = Math.max(128, targetSide);
+    ctx.drawImage(
+      imageBitmap,
+      cropRegion.sx,
+      cropRegion.sy,
+      cropRegion.sWidth,
+      cropRegion.sHeight,
+      0,
+      0,
+      canvas.width,
+      canvas.height
+    );
+  } else if (squareCrop) {
     const side = Math.min(imageBitmap.width, imageBitmap.height);
     const sx = (imageBitmap.width - side) / 2;
     const sy = (imageBitmap.height - side) / 2;
@@ -63,12 +90,14 @@ export const compressImageToWebP = async (
 
 export const uploadImageAsset = async (
   rawFile: File,
-  folder: 'user-avatars' | 'store-logos'
+  folder: 'user-avatars' | 'store-logos',
+  cropRegion?: ManualCropRegion
 ): Promise<string> => {
   const compressedFile = await compressImageToWebP(rawFile, {
     maxSize: 512,
     squareCrop: true,
     quality: 0.85,
+    cropRegion,
   });
 
   // 1. Intento principal: Supabase Storage
@@ -89,10 +118,10 @@ export const uploadImageAsset = async (
       }
     }
   } catch {
-    // Fallback silencioso a Cloudinary si el bucket aún no fue habilitado
+    // Fallback silencioso a Cloudinary
   }
 
-  // 2. Respaldo automático: Cloudinary (ya operativo en el proyecto)
+  // 2. Respaldo automático: Cloudinary
   const formData = new FormData();
   formData.append('file', compressedFile);
   formData.append('upload_preset', CLOUDINARY_PRESET);
