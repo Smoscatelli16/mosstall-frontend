@@ -1,5 +1,6 @@
 // lib/categoryTree.ts
 export type ListingType = 'PRODUCTO' | 'SERVICIO' | 'INFOPRODUCTO';
+export type DeliveryMode = 'BOTH' | 'DELIVERY_ONLY' | 'PICKUP_ONLY';
 
 export type CategoryNode = {
   id: string;
@@ -139,21 +140,88 @@ export const searchCategoriesPredictively = (
   return scored.slice(0, limit).map((item) => item.entry);
 };
 
+const hasVehicleKeyword = (rawValue: string): boolean => {
+  const slug = normalizeText(rawValue);
+  return (
+    slug.includes('vehiculo') ||
+    slug.includes('autos') ||
+    slug.includes('motos') ||
+    slug.includes('rodados') ||
+    slug.includes('pickup') ||
+    slug.includes('pick-up') ||
+    slug.includes('camioneta')
+  );
+};
+
+const hasRealEstateKeyword = (rawValue: string): boolean => {
+  const slug = normalizeText(rawValue);
+  return (
+    slug.includes('inmueble') ||
+    slug.includes('propiedad') ||
+    slug.includes('alquiler') ||
+    slug.includes('terreno') ||
+    slug.includes('lote') ||
+    slug.includes('departamento') ||
+    slug.includes('casa-en-venta')
+  );
+};
+
 export const isVehicleCategoryInTree = (
   roots: CategoryNode[],
   categoryId: string
 ): boolean => {
   if (!categoryId) return false;
   const path = findCategoryPath(roots, categoryId);
+  return path.some((node) => hasVehicleKeyword(node.slug || node.name));
+};
+
+export const isClassifiedCategoryInTree = (
+  roots: CategoryNode[],
+  categoryId: string
+): boolean => {
+  if (!categoryId) return false;
+  const path = findCategoryPath(roots, categoryId);
   return path.some((node) => {
-    const slug = normalizeText(node.slug || node.name);
-    return (
-      slug.includes('vehiculo') ||
-      slug.includes('autos') ||
-      slug.includes('motos') ||
-      slug.includes('rodados') ||
-      slug.includes('pickup') ||
-      slug.includes('pick-up')
-    );
+    const token = node.slug || node.name;
+    return hasVehicleKeyword(token) || hasRealEstateKeyword(token);
   });
+};
+
+export const isClassifiedListing = (params: {
+  type?: ListingType | string;
+  price?: number;
+  categorySlugOrName?: string | null;
+  breadcrumbSlugsOrNames?: string[];
+  hasVehicleSpecs?: boolean;
+}): boolean => {
+  if (params.type === 'SERVICIO' && (!params.price || Number(params.price) <= 0)) {
+    return true;
+  }
+  if (params.hasVehicleSpecs) return true;
+
+  const tokens = [
+    params.categorySlugOrName || '',
+    ...(Array.isArray(params.breadcrumbSlugsOrNames) ? params.breadcrumbSlugsOrNames : []),
+  ].filter(Boolean);
+
+  return tokens.some((token) => hasVehicleKeyword(token) || hasRealEstateKeyword(token));
+};
+
+export const buildWhatsAppDirectUrl = (params: {
+  rawPhone?: string | null;
+  productTitle: string;
+  formattedPrice: string;
+  productUrl: string;
+}): string | null => {
+  if (!params.rawPhone) return null;
+  let digits = String(params.rawPhone).replace(/\D/g, '');
+  if (!digits) return null;
+
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  if (!digits.startsWith('54')) {
+    digits = digits.startsWith('9') ? `54${digits}` : `549${digits}`;
+  }
+
+  const text = `Hola! Vi tu publicación "${params.productTitle}" (${params.formattedPrice}) en Mission Vende y me interesa consultar: ${params.productUrl}`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 };

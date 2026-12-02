@@ -224,13 +224,15 @@ export default function Navbar() {
     .join('')
     .toUpperCase();
 
+  const isReverseMarketActive = pathname === '/se-busca';
+
   return (
     <>
       {mandatoryReview && <MandatoryReviewModal />}
 
       <nav className="w-full bg-white shadow-sm border-b border-slate-200/80 sticky top-0 z-999">
         <div className="container mx-auto px-4 sm:px-6 max-w-7xl">
-          <div className="flex justify-between items-center h-14">
+          <div className="flex justify-between items-center h-14 gap-2">
             <Link
               href="/"
               className="flex items-center gap-2.5 hover:opacity-85 transition-opacity shrink-0"
@@ -247,11 +249,25 @@ export default function Navbar() {
               />
             </Link>
 
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2 sm:gap-3">
+              {/* Acceso visible en barra superior hacia Mercado Inverso (Task 63B.3) */}
+              <Link
+                href="/se-busca"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black border transition-all shrink-0 ${
+                  isReverseMarketActive
+                    ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
+                    : 'bg-purple-50 hover:bg-purple-100 text-purple-800 border-purple-200'
+                }`}
+              >
+                <span>🔄</span>
+                <span className="hidden xs:inline sm:inline">Mercado Inverso</span>
+                <span className="sm:hidden">Pedir</span>
+              </Link>
+
               {!isChecking && (
                 <>
                   {isLoggedIn ? (
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5 sm:gap-3">
                       <div className="relative hidden sm:block" ref={publishMenuRef}>
                         <button
                           onClick={() => setIsPublishMenuOpen(!isPublishMenuOpen)}
@@ -367,16 +383,16 @@ export default function Navbar() {
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2">
                       <Link
                         href="/login"
-                        className="text-xs sm:text-sm font-bold text-slate-600 hover:text-[#1a237e] transition-colors px-3 py-1.5"
+                        className="text-xs sm:text-sm font-bold text-slate-600 hover:text-[#1a237e] transition-colors px-2.5 py-1.5"
                       >
                         Iniciar Sesión
                       </Link>
                       <Link
                         href="/register"
-                        className="text-xs sm:text-sm font-bold bg-[#1a237e] hover:bg-[#121858] text-white px-4 py-1.5 rounded-full shadow-sm transition-all active:scale-95"
+                        className="text-xs sm:text-sm font-bold bg-[#1a237e] hover:bg-[#121858] text-white px-3.5 py-1.5 rounded-full shadow-sm transition-all active:scale-95"
                       >
                         Registrarse
                       </Link>

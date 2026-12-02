@@ -1,10 +1,13 @@
 // app/se-busca/page.tsx
 "use client";
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import posthog from 'posthog-js';
 import { useToast } from '../../components/ui/ToastProvider';
+import { API_BASE, authFetch, getAccessToken } from '../../lib/authSession';
+import { formatCurrencyInput, parseCurrencyInput } from '../../lib/currency';
 
 interface NeedListing {
   id: string;
@@ -16,31 +19,97 @@ interface NeedListing {
   user: {
     id: string;
     name: string | null;
+    addresses?: Array<{
+      city: string;
+      province: string;
+    }>;
   };
 }
 
-export default function SeBuscaPage() {
+const INSPIRATION_CHIPS: Array<{
+  label: string;
+  categoryTag: string;
+  titlePlaceholder: string;
+  descriptionTemplate: string;
+}> = [
+  {
+    label: 'Repuesto o accesorio automotor',
+    categoryTag: 'Vehículos',
+    titlePlaceholder: 'Busco repuesto / accesorio automotor: ',
+    descriptionTemplate:
+      'Necesito cotización con disponibilidad inmediata en Misiones. Indicar estado (nuevo o usado) y compatibilidad.',
+  },
+  {
+    label: 'Celular en buen estado',
+    categoryTag: 'Tecnología',
+    titlePlaceholder: 'Busco celular: ',
+    descriptionTemplate:
+      'Busco equipo libre, sin detalles de pantalla ni batería, con caja o cargador original. Pago al retirar o por fideicomiso.',
+  },
+  {
+    label: 'Electricista o técnico matriculado',
+    categoryTag: 'Servicios',
+    titlePlaceholder: 'Necesito técnico / electricista para ',
+    descriptionTemplate:
+      'Trabajo a domicilio en Posadas / zona cercana. Indicar disponibilidad horaria y presupuesto estimado.',
+  },
+  {
+    label: 'Mueble o electrodoméstico',
+    categoryTag: 'Hogar y Electro',
+    titlePlaceholder: 'Busco mueble / electrodoméstico: ',
+    descriptionTemplate:
+      'En buen estado de funcionamiento, con posibilidad de retiro local o envío por flete.',
+  },
+];
+
+const formatRelativeTime = (isoDate: string): string => {
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  if (!Number.isFinite(diffMs) || diffMs < 60_000) return 'Hace instantes';
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 60) return `Hace ${mins} min`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `Hace ${hours} h`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return 'Ayer';
+  if (days < 30) return `Hace ${days} días`;
+  return new Date(isoDate).toLocaleDateString('es-AR');
+};
+
+function MercadoInversoContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { toast } = useToast();
+
+  const initialQuery = searchParams.get('q') || '';
 
   const [needs, setNeeds] = useState<NeedListing[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [filterText, setFilterText] = useState('');
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [newNeed, setNewNeed] = useState({ title: '', description: '', estimatedBudget: '' });
+  const [title, setTitle] = useState(initialQuery);
+  const [description, setDescription] = useState('');
+  const [budgetInput, setBudgetInput] = useState('');
+  const [selectedChip, setSelectedChip] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (initialQuery) {
+      setTitle(initialQuery);
+    }
+  }, [initialQuery]);
 
   const fetchNeeds = async () => {
     try {
-      const res = await fetch('https://mosstall-desa-production.up.railway.app/api/needs');
+      const res = await fetch(`${API_BASE}/needs`);
       if (!res.ok) throw new Error('Error al cargar las necesidades');
       const data = await res.json();
-      setNeeds(data);
+      setNeeds(Array.isArray(data) ? data : []);
+      setError('');
     } catch (err) {
       console.error(err);
-      setError('No se pudieron cargar los anuncios. Intenta nuevamente más tarde.');
+      setError('No se pudieron cargar los anuncios. Intentá nuevamente más tarde.');
     } finally {
       setLoading(false);
     }
@@ -50,36 +119,38 @@ export default function SeBuscaPage() {
     void fetchNeeds();
   }, []);
 
+  const handleApplyChip = (chip: (typeof INSPIRATION_CHIPS)[number]) => {
+    setSelectedChip(chip.label);
+    setTitle(chip.titlePlaceholder);
+    setDescription(chip.descriptionTemplate);
+  };
+
   const handleOffer = async (needId: string) => {
     setActionLoading(needId);
     try {
-      const token = localStorage.getItem('token');
+      const token = getAccessToken();
       if (!token) {
-        toast.warning('Debes iniciar sesión para ofrecer un producto.');
+        toast.warning('Debes iniciar sesión para responder con una oferta.');
         router.push('/login?redirect=/se-busca');
         return;
       }
 
-      const res = await fetch(
-        `https://mosstall-desa-production.up.railway.app/api/chat/${needId}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
+      const res = await authFetch(
+        `${API_BASE}/chat/${needId}`,
+        {},
+        { redirectOnAuthFailure: false }
       );
 
       if (res.status === 401) {
-        localStorage.removeItem('token');
-        toast.warning('Tu sesión ha expirado. Por favor, iniciá sesión nuevamente.');
+        toast.warning('Tu sesión expiró. Por favor, iniciá sesión nuevamente.');
         router.push('/login?redirect=/se-busca');
         return;
       }
 
       const data = await res.json();
-
       if (!res.ok) throw new Error(data.error || 'Error al conectar con el comprador');
 
       posthog.capture('reverse_offer_submitted', { need_id: needId });
-
       router.push(`/chat/${data.id}`);
     } catch (err: any) {
       toast.error(err?.message || 'Error al conectar con el comprador.');
@@ -90,44 +161,57 @@ export default function SeBuscaPage() {
 
   const handleCreateNeed = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!title.trim() || !description.trim()) {
+      toast.warning('Completá qué buscás y una breve descripción.');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const token = localStorage.getItem('token');
+      const token = getAccessToken();
       if (!token) {
-        toast.warning('Debes iniciar sesión para publicar una necesidad.');
-        router.push('/login?redirect=/se-busca');
+        toast.warning('Iniciá sesión para publicar tu pedido en el Mercado Inverso.');
+        router.push(`/login?redirect=${encodeURIComponent(`/se-busca?q=${title.trim()}`)}`);
         return;
       }
 
-      const res = await fetch('https://mosstall-desa-production.up.railway.app/api/needs', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+      const numericBudget = budgetInput ? parseCurrencyInput(budgetInput) : null;
+
+      const res = await authFetch(
+        `${API_BASE}/needs`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: title.trim(),
+            description: description.trim(),
+            estimatedBudget: numericBudget && numericBudget > 0 ? numericBudget : null,
+          }),
         },
-        body: JSON.stringify(newNeed),
-      });
+        { redirectOnAuthFailure: false }
+      );
 
       if (res.status === 401) {
-        localStorage.removeItem('token');
-        toast.warning('Tu sesión ha expirado. Por favor, iniciá sesión nuevamente.');
+        toast.warning('Tu sesión expiró. Iniciá sesión nuevamente.');
         router.push('/login?redirect=/se-busca');
         return;
       }
 
       if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.error || 'Error al publicar.');
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || 'No se pudo publicar el pedido.');
       }
 
       posthog.capture('reverse_request_created', {
-        budget_offered: newNeed.estimatedBudget ? Number(newNeed.estimatedBudget) : null,
-        title_keywords: newNeed.title.toLowerCase(),
+        budget_offered: numericBudget && numericBudget > 0 ? numericBudget : null,
+        title_keywords: title.trim().toLowerCase(),
       });
 
-      setNewNeed({ title: '', description: '', estimatedBudget: '' });
-      setIsModalOpen(false);
-      toast.success('¡Pedido publicado en el Mercado Inverso!');
+      setTitle('');
+      setDescription('');
+      setBudgetInput('');
+      setSelectedChip(null);
+      toast.success('¡Pedido publicado! Notificamos a comercios y vendedores locales.');
       void fetchNeeds();
     } catch (err: any) {
       toast.error(err?.message || 'Error al publicar la necesidad.');
@@ -136,176 +220,296 @@ export default function SeBuscaPage() {
     }
   };
 
+  const visibleNeeds = filterText.trim()
+    ? needs.filter((n) => {
+        const q = filterText.toLowerCase();
+        return (
+          n.title.toLowerCase().includes(q) ||
+          n.description.toLowerCase().includes(q) ||
+          (n.user?.name || '').toLowerCase().includes(q)
+        );
+      })
+    : needs;
+
   return (
-    <div className="min-h-screen bg-slate-50 py-8 relative">
-      <div className="container mx-auto px-4 max-w-5xl">
-        <div className="mb-8 flex flex-col md:flex-row items-center justify-between gap-4 text-center md:text-left">
-          <div>
-            <h1 className="text-3xl font-black text-[#1a237e] mb-2">Mercado Inverso</h1>
-            <p className="text-slate-600 font-medium text-lg">
-              ¿Tienes lo que buscan? Conecta directamente con compradores locales.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsModalOpen(true)}
-            className="bg-[#d50000] hover:bg-red-700 text-white font-bold py-3 px-6 rounded-xl transition-colors whitespace-nowrap shadow-md"
-          >
-            + Publicar Necesidad
-          </button>
-        </div>
-
-        {loading && (
-          <div className="flex justify-center items-center py-20">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#1a237e]" />
-          </div>
-        )}
-
-        {error && (
-          <div className="bg-red-50 text-red-600 p-4 rounded-xl text-center font-bold">{error}</div>
-        )}
-
-        {!loading && !error && needs.length === 0 && (
-          <div className="text-center py-20 bg-white rounded-2xl shadow-sm border border-slate-200">
-            <span className="text-4xl mb-4 block">🔍</span>
-            <h3 className="text-xl font-bold text-slate-800">No hay pedidos activos</h3>
-            <p className="text-slate-500 mt-2">
-              Actualmente nadie está buscando productos específicos.
-            </p>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {!loading &&
-            needs.map((need) => (
-              <div
-                key={need.id}
-                className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 hover:shadow-md transition-shadow flex flex-col justify-between"
+    <div className="min-h-screen bg-slate-50 py-6 md:py-8 font-sans">
+      <div className="container mx-auto px-4 max-w-6xl space-y-8">
+        {/* Hero Accionable + Publicación Rápida en Pantalla (Task 63B.3) */}
+        <section className="rounded-3xl bg-white border border-slate-200/90 shadow-sm overflow-hidden">
+          <div className="bg-gradient-to-r from-[#1a237e] via-[#1e3a8a] to-purple-900 p-6 md:p-8 text-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest bg-white/15 border border-white/20 px-3 py-1 rounded-full">
+                🔄 Mercado Inverso · Misiones
+              </span>
+              <Link
+                href="/"
+                className="text-xs font-bold text-white/80 hover:text-white transition-colors"
               >
-                <div>
-                  <div className="flex justify-between items-start mb-4">
-                    <span className="bg-blue-100 text-blue-800 text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider">
-                      Buscando
-                    </span>
-                    <span className="text-xs text-slate-400 font-medium">
-                      {new Date(need.createdAt).toLocaleDateString('es-AR')}
-                    </span>
-                  </div>
-
-                  <h3 className="text-lg font-black text-slate-900 mb-2 leading-tight">
-                    {need.title}
-                  </h3>
-
-                  <p className="text-slate-600 text-sm mb-4 line-clamp-3">{need.description}</p>
-                </div>
-
-                <div className="mt-4 pt-4 border-t border-slate-100">
-                  <div className="flex justify-between items-center mb-4">
-                    <span className="text-xs font-bold text-slate-500 uppercase">Presupuesto</span>
-                    <span className="text-lg font-black text-emerald-600">
-                      {need.estimatedBudget
-                        ? `$${need.estimatedBudget.toLocaleString('es-AR')}`
-                        : 'A convenir'}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleOffer(need.id)}
-                    disabled={actionLoading === need.id}
-                    className="w-full bg-[#1a237e] hover:bg-blue-800 text-white font-black py-3 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex justify-center items-center gap-2"
-                  >
-                    {actionLoading === need.id ? (
-                      <span className="animate-pulse">Conectando...</span>
-                    ) : (
-                      <>Tengo esto / Ofrecer</>
-                    )}
-                  </button>
-                </div>
-              </div>
-            ))}
-        </div>
-      </div>
-
-      {isModalOpen && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-black/70 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden max-h-[95vh] flex flex-col">
-            <div className="bg-[#1a237e] px-6 py-4 flex justify-between items-center shrink-0">
-              <h2 className="text-white font-bold text-xl">Crear Necesidad</h2>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="text-white/70 hover:text-white text-2xl leading-none"
-              >
-                ×
-              </button>
+                ← Volver al catálogo
+              </Link>
             </div>
 
-            <form onSubmit={handleCreateNeed} className="p-6 overflow-y-auto">
-              <div className="mb-4">
-                <label className="block text-sm font-bold text-slate-700 mb-1">
-                  ¿Qué estás buscando?
+            <h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tight">
+              ¿No encontrás lo que buscás? Pedilo acá.
+            </h1>
+            <p className="text-sm sm:text-base text-blue-100 font-medium mt-1.5 max-w-2xl">
+              Publicá tu necesidad gratis y dejá que comercios, técnicos y vendedores de Misiones te
+              envíen su propuesta directa.
+            </p>
+
+            {/* 3 Pasos Compactos */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5 pt-5 border-t border-white/15 text-xs">
+              <div className="bg-white/10 rounded-2xl p-3.5 border border-white/10">
+                <span className="font-black text-amber-300 block mb-0.5">1. Contás qué buscás</span>
+                <span className="text-blue-100">
+                  Describí el producto, repuesto o servicio y tu presupuesto estimado.
+                </span>
+              </div>
+              <div className="bg-white/10 rounded-2xl p-3.5 border border-white/10">
+                <span className="font-black text-amber-300 block mb-0.5">
+                  2. Vendedores responden
+                </span>
+                <span className="text-blue-100">
+                  Los comercios locales con stock te contactan directo por chat.
+                </span>
+              </div>
+              <div className="bg-white/10 rounded-2xl p-3.5 border border-white/10">
+                <span className="font-black text-amber-300 block mb-0.5">
+                  3. Elegís la mejor oferta
+                </span>
+                <span className="text-blue-100">
+                  Comparás precio, entrega y cerrás con respaldo en Mission Vende.
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Formulario Rápido Visible + Chips de Inspiración */}
+          <div className="p-6 md:p-8 space-y-5">
+            <div>
+              <p className="text-xs font-black uppercase tracking-wider text-slate-500 mb-2.5">
+                Ejemplos rápidos en 1 clic:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {INSPIRATION_CHIPS.map((chip) => {
+                  const active = selectedChip === chip.label;
+                  return (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => handleApplyChip(chip)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all ${
+                        active
+                          ? 'bg-[#1a237e] text-white border-[#1a237e] shadow-xs'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-[#1a237e]/40 hover:bg-indigo-50/50'
+                      }`}
+                    >
+                      ✨ {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateNeed} className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-8">
+                <label className="block text-xs font-black uppercase tracking-wider text-slate-600 mb-1.5">
+                  ¿Qué estás buscando? *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ej: VW Gol Power 2008-2010"
-                  className="w-full border border-slate-300 rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 text-slate-900 font-medium placeholder-slate-400"
-                  value={newNeed.title}
-                  onChange={(e) => setNewNeed({ ...newNeed, title: e.target.value })}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Ej: Óptica delantera Toyota Hilux 2018 o Electricista en Posadas"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-900 focus:border-[#1a237e] focus:bg-white outline-none transition-colors"
                 />
               </div>
 
-              <div className="mb-4">
-                <label className="block text-sm font-bold text-slate-700 mb-1">
-                  Detalles específicos
+              <div className="md:col-span-4">
+                <label className="block text-xs font-black uppercase tracking-wider text-slate-600 mb-1.5">
+                  Presupuesto estimado (ARS)
                 </label>
-                <textarea
-                  required
-                  rows={4}
-                  placeholder="Ej: Busco que esté en buen estado, papeles al día, pago de contado."
-                  className="w-full border border-slate-300 rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 resize-none text-slate-900 font-medium placeholder-slate-400"
-                  value={newNeed.description}
-                  onChange={(e) => setNewNeed({ ...newNeed, description: e.target.value })}
-                />
-              </div>
-
-              <div className="mb-6">
-                <label className="block text-sm font-bold text-slate-700 mb-1">
-                  Presupuesto Estimado (Opcional)
-                </label>
-                <div className="relative">
-                  <span className="absolute left-4 top-3.5 text-slate-500 font-bold">$</span>
+                <div className="flex items-stretch">
+                  <span className="inline-flex items-center px-3.5 rounded-l-xl border border-r-0 border-slate-200 bg-slate-100 text-[#1a237e] font-black text-sm">
+                    $
+                  </span>
                   <input
-                    type="number"
-                    placeholder="0"
-                    className="w-full border border-slate-300 rounded-xl pl-8 pr-4 py-3 focus:outline-none focus:border-blue-500 text-slate-900 font-medium placeholder-slate-400"
-                    value={newNeed.estimatedBudget}
-                    onChange={(e) => setNewNeed({ ...newNeed, estimatedBudget: e.target.value })}
+                    type="text"
+                    inputMode="numeric"
+                    value={budgetInput}
+                    onChange={(e) => setBudgetInput(formatCurrencyInput(e.target.value))}
+                    placeholder="Opcional (ej. 150.000)"
+                    className="w-full rounded-r-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm font-black text-slate-900 focus:border-[#1a237e] focus:bg-white outline-none transition-colors"
                   />
                 </div>
               </div>
 
-              <div className="flex gap-3 mt-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold py-3 rounded-xl transition-colors"
-                >
-                  Cancelar
-                </button>
+              <div className="md:col-span-9">
+                <label className="block text-xs font-black uppercase tracking-wider text-slate-600 mb-1.5">
+                  Detalles de tu búsqueda *
+                </label>
+                <textarea
+                  required
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Contá modelo, estado deseado, zona de entrega o urgencia para recibir mejores ofertas..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-medium text-slate-900 focus:border-[#1a237e] focus:bg-white outline-none transition-colors resize-none"
+                />
+              </div>
+
+              <div className="md:col-span-3 flex items-end">
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="flex-1 bg-[#d50000] hover:bg-red-700 text-white font-bold py-3 rounded-xl transition-colors disabled:opacity-50"
+                  className="w-full bg-[#d50000] hover:bg-red-700 disabled:opacity-50 text-white font-black py-3.5 px-5 rounded-xl text-sm shadow-md transition-all active:scale-[0.98]"
                 >
-                  {isSubmitting ? 'Publicando...' : 'Publicar Ahora'}
+                  {isSubmitting ? 'Publicando...' : 'Publicar Pedido'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
-      )}
+        </section>
+
+        {/* Tablón de Pedidos Activos */}
+        <section className="space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                Pedidos activos en Misiones ({visibleNeeds.length})
+              </h2>
+              <p className="text-xs text-slate-500 font-medium">
+                Si tenés stock o brindás el servicio, respondé directo con tu propuesta.
+              </p>
+            </div>
+
+            {needs.length > 0 && (
+              <input
+                type="text"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="Filtrar pedidos activos..."
+                className="w-full sm:w-64 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-[#1a237e]"
+              />
+            )}
+          </div>
+
+          {loading && (
+            <div className="flex justify-center items-center py-16">
+              <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#1a237e]" />
+            </div>
+          )}
+
+          {error && (
+            <div className="bg-red-50 text-[#d50000] p-4 rounded-2xl text-center font-bold text-sm border border-red-200">
+              {error}
+            </div>
+          )}
+
+          {!loading && !error && visibleNeeds.length === 0 && (
+            <div className="text-center py-14 bg-white rounded-3xl shadow-xs border border-slate-200 px-4">
+              <span className="text-4xl mb-3 block">📣</span>
+              <h3 className="text-lg font-black text-slate-900">
+                {filterText
+                  ? 'Ningún pedido coincide con ese filtro'
+                  : 'Sé el primero en publicar una búsqueda hoy'}
+              </h3>
+              <p className="text-slate-500 text-sm mt-1 max-w-md mx-auto">
+                Completá el formulario de arriba y notificaremos automáticamente a vendedores y
+                comercios registrados en Misiones.
+              </p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {!loading &&
+              visibleNeeds.map((need) => {
+                const userAddress = need.user?.addresses?.[0];
+                const locationText = userAddress
+                  ? `${userAddress.city}, ${userAddress.province}`
+                  : 'Misiones';
+
+                return (
+                  <article
+                    key={need.id}
+                    className="bg-white rounded-2xl p-6 shadow-xs border border-slate-200 hover:border-[#1a237e]/40 hover:shadow-md transition-all flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className="bg-purple-100 text-purple-800 text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider">
+                          Buscando
+                        </span>
+                        <span className="text-[11px] text-slate-400 font-semibold">
+                          {formatRelativeTime(need.createdAt)}
+                        </span>
+                      </div>
+
+                      <h3 className="text-lg font-black text-slate-900 mb-2 leading-snug">
+                        {need.title}
+                      </h3>
+
+                      <p className="text-slate-600 text-sm mb-4 line-clamp-3 leading-relaxed">
+                        {need.description}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-500 mb-3">
+                        <span className="bg-slate-100 px-2.5 py-1 rounded-lg">
+                          📍 {locationText}
+                        </span>
+                        {need.user?.name && (
+                          <span className="bg-slate-100 px-2.5 py-1 rounded-lg truncate max-w-[160px]">
+                            👤 {need.user.name}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 pt-4 border-t border-slate-100">
+                      <div className="flex justify-between items-center mb-3.5">
+                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                          Presupuesto
+                        </span>
+                        <span className="text-lg font-black text-emerald-700">
+                          {need.estimatedBudget
+                            ? `$${Number(need.estimatedBudget).toLocaleString('es-AR')}`
+                            : 'A convenir'}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleOffer(need.id)}
+                        disabled={actionLoading === need.id}
+                        className="w-full bg-[#1a237e] hover:bg-[#121858] text-white font-black py-3 rounded-xl text-sm transition-colors disabled:opacity-50 flex justify-center items-center gap-2 shadow-xs"
+                      >
+                        {actionLoading === need.id ? (
+                          <span className="animate-pulse">Conectando...</span>
+                        ) : (
+                          <span>Tengo esto / Responder oferta →</span>
+                        )}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+          </div>
+        </section>
+      </div>
     </div>
+  );
+}
+
+export default function SeBuscaPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+          <p className="text-[#1a237e] font-bold animate-pulse">Cargando Mercado Inverso...</p>
+        </div>
+      }
+    >
+      <MercadoInversoContent />
+    </Suspense>
   );
 }

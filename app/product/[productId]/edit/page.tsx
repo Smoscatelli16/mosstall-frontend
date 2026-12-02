@@ -16,14 +16,42 @@ import {
 } from '../../../../lib/currency';
 import {
   CategoryNode,
+  DeliveryMode,
   ListingType,
   findCategoryPath,
+  isClassifiedCategoryInTree,
   isVehicleCategoryInTree,
 } from '../../../../lib/categoryTree';
 import CategorySelector from '../../../publicar/components/CategorySelector';
 import VehicleSpecsSection from '../../../publicar/components/VehicleSpecsSection';
 
 type ProductCondition = 'NUEVO' | 'USADO';
+
+const DELIVERY_MODE_OPTIONS: Array<{
+  value: DeliveryMode;
+  title: string;
+  subtitle: string;
+  icon: string;
+}> = [
+  {
+    value: 'BOTH',
+    title: 'Envío con Neo Mandados y retiro en local',
+    subtitle: 'El comprador elige entrega a domicilio o retiro.',
+    icon: '🚚 + 🏪',
+  },
+  {
+    value: 'DELIVERY_ONLY',
+    title: 'Solo envío con Neo Mandados',
+    subtitle: 'Despacho exclusivo por cadetería local.',
+    icon: '🚚',
+  },
+  {
+    value: 'PICKUP_ONLY',
+    title: 'Solo retiro en local / punto de entrega',
+    subtitle: 'Sin envío a domicilio; coordinación de retiro.',
+    icon: '🏪',
+  },
+];
 
 export default function EditProductPage() {
   const params = useParams();
@@ -41,6 +69,7 @@ export default function EditProductPage() {
   const [description, setDescription] = useState('');
   const [priceInput, setPriceInput] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>('ARS');
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>('BOTH');
   const [stock, setStock] = useState('1');
   const [status, setStatus] = useState('DISPONIBLE');
   const [images, setImages] = useState<string[]>([]);
@@ -99,6 +128,11 @@ export default function EditProductPage() {
         setDescription(prod.description || '');
         setPriceInput(prod.price ? formatCurrencyInput(String(prod.price)) : '');
         setCurrency(prod.currency === 'USD' ? 'USD' : 'ARS');
+        setDeliveryMode(
+          prod.deliveryMode === 'DELIVERY_ONLY' || prod.deliveryMode === 'PICKUP_ONLY'
+            ? prod.deliveryMode
+            : 'BOTH'
+        );
         setStock(String(prod.stock ?? 1));
         setStatus(prod.status || 'DISPONIBLE');
         setImages(Array.isArray(prod.images) ? prod.images : []);
@@ -134,6 +168,11 @@ export default function EditProductPage() {
     [categories, categoryId]
   );
 
+  const isClassifiedCategory = useMemo(
+    () => isClassifiedCategoryInTree(categories, categoryId),
+    [categories, categoryId]
+  );
+
   const showSuggestionInput =
     selectedCategoryName.toLowerCase().includes('otros') ||
     selectedCategoryName.toLowerCase().includes('especificar');
@@ -162,7 +201,7 @@ export default function EditProductPage() {
     }
 
     const numStock = parseInt(stock, 10);
-    if (type === 'PRODUCTO' && (Number.isNaN(numStock) || numStock < 0)) {
+    if (type === 'PRODUCTO' && !isClassifiedCategory && (Number.isNaN(numStock) || numStock < 0)) {
       toast.warning('Ingresá una cantidad de stock válida.');
       setIsSubmitting(false);
       return;
@@ -177,7 +216,8 @@ export default function EditProductPage() {
           description,
           price: parsedPrice,
           currency,
-          stock: type === 'PRODUCTO' ? numStock : 1,
+          deliveryMode: type === 'PRODUCTO' && !isClassifiedCategory ? deliveryMode : 'BOTH',
+          stock: type === 'PRODUCTO' ? (isClassifiedCategory ? 1 : numStock) : 1,
           status,
           images,
           categoryId,
@@ -321,17 +361,52 @@ export default function EditProductPage() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
-                    Stock Disponible
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={stock}
-                    onChange={(e) => setStock(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 bg-slate-50 p-3.5 text-gray-900 font-medium focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e] outline-none"
-                  />
+                {!isClassifiedCategory && (
+                  <div>
+                    <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
+                      Stock Disponible
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={stock}
+                      onChange={(e) => setStock(e.target.value)}
+                      className="w-full rounded-xl border border-gray-200 bg-slate-50 p-3.5 text-gray-900 font-medium focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e] outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {type === 'PRODUCTO' && !isClassifiedCategory && (
+              <div>
+                <label className="mb-2.5 block text-sm font-bold text-gray-700 uppercase tracking-wide">
+                  Modalidad de Entrega
+                </label>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {DELIVERY_MODE_OPTIONS.map((option) => {
+                    const isSelected = deliveryMode === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => setDeliveryMode(option.value)}
+                        className={`text-left p-4 rounded-2xl border-2 transition-all ${
+                          isSelected
+                            ? 'border-[#1a237e] bg-indigo-50/70 shadow-xs'
+                            : 'border-slate-200 bg-slate-50/60 hover:border-slate-300'
+                        }`}
+                      >
+                        <span className="text-base block mb-1">{option.icon}</span>
+                        <p className="text-xs font-black text-slate-900 leading-snug">
+                          {option.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 font-medium mt-1 leading-relaxed">
+                          {option.subtitle}
+                        </p>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -408,7 +483,7 @@ export default function EditProductPage() {
                   />
                 </div>
 
-                {parsedPrice > 0 && currency === 'ARS' && (
+                {parsedPrice > 0 && currency === 'ARS' && !isClassifiedCategory && (
                   <p className="text-xs text-green-700 font-semibold mt-2">
                     Recibirás limpio: {formatProductPrice(parsedPrice * 0.95, 'ARS')} (5% comisión
                     de plataforma).

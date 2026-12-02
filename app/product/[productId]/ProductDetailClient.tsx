@@ -16,6 +16,11 @@ import {
   TransactionResponse,
 } from './types';
 import { CurrencyCode, formatProductPrice } from '../../../lib/currency';
+import {
+  DeliveryMode,
+  buildWhatsAppDirectUrl,
+  isClassifiedListing,
+} from '../../../lib/categoryTree';
 
 type PendingPurchaseAction = 'PURCHASE' | 'CONTACT' | null;
 
@@ -61,6 +66,31 @@ const resolveBreadcrumbs = (product: Product): CategoryBreadcrumbItem[] => {
     });
   }
   return items;
+};
+
+const getDeliveryCopy = (
+  mode: DeliveryMode | undefined,
+  location: string
+): { title: string; subtitle: string; icon: string } => {
+  if (mode === 'DELIVERY_ONLY') {
+    return {
+      icon: '🚚',
+      title: 'Envío a domicilio con Neo Mandados',
+      subtitle: `Cotización automática por distancia en ${location} al finalizar la compra.`,
+    };
+  }
+  if (mode === 'PICKUP_ONLY') {
+    return {
+      icon: '🏪',
+      title: 'Retiro en domicilio / local del vendedor',
+      subtitle: `Coordinás día y horario de retiro en ${location} dentro del chat de operación.`,
+    };
+  }
+  return {
+    icon: '🚚',
+    title: 'Envío local con Neo Mandados o retiro en comercio',
+    subtitle: `Cotización automática por distancia en ${location} al finalizar la compra.`,
+  };
 };
 
 export default function ProductDetailClient({ initialProduct, productId }: ProductDetailClientProps) {
@@ -222,13 +252,27 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     : isService
       ? 'A Cotizar'
       : 'GRATIS';
-  const canBuyDirectly =
-    (product.type === 'PRODUCTO' || product.type === 'INFOPRODUCTO') && product.price > 0;
-  const hasSpecs =
+
+  const hasSpecs = Boolean(
     product.brand ||
-    product.model ||
-    product.year ||
-    (product.mileage !== null && product.mileage !== undefined);
+      product.model ||
+      product.year ||
+      (product.mileage !== null && product.mileage !== undefined)
+  );
+
+  const breadcrumbs = resolveBreadcrumbs(product);
+  const isClassified = isClassifiedListing({
+    type: product.type,
+    price: product.price,
+    categorySlugOrName: product.category?.slug || product.category?.name,
+    breadcrumbSlugsOrNames: breadcrumbs.map((b) => b.slug || b.name),
+    hasVehicleSpecs: hasSpecs,
+  });
+
+  const canBuyDirectly =
+    !isClassified &&
+    (product.type === 'PRODUCTO' || product.type === 'INFOPRODUCTO') &&
+    product.price > 0;
   const isOwner = currentUserId === product.store?.owner?.id;
 
   const visibleStoreName = product.store?.name || product.store?.owner?.name || 'Tienda Oficial';
@@ -252,12 +296,21 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   const ratingAverage = Number(product.store?.ratingAverage || 0);
   const totalReviews = Number(product.store?.totalReviews || 0);
   const sellerReviews = product.store?.owner?.reviewsReceived || [];
-  const breadcrumbs = resolveBreadcrumbs(product);
+
+  const publicUrl = `https://mosstall-frontend.vercel.app/product/${product.id}`;
+  const whatsAppUrl = buildWhatsAppDirectUrl({
+    rawPhone: product.store?.contactPhone,
+    productTitle: product.title,
+    formattedPrice: priceDisplay,
+    productUrl: publicUrl,
+  });
+
+  const deliveryCopy = getDeliveryCopy(product.deliveryMode, storeLocation);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-16">
       <main className="container mx-auto px-4 py-4 md:py-6 max-w-6xl">
-        {/* Breadcrumb Multinivel Clickeable (Task 62C.3) */}
+        {/* Breadcrumb Multinivel Clickeable */}
         <nav
           aria-label="Categoría del producto"
           className="text-xs text-slate-500 mb-3 flex items-center gap-1.5 font-medium overflow-x-auto whitespace-nowrap pb-1"
@@ -307,12 +360,18 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-semibold mb-2">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span>{conditionLabel}</span>
-                  {(soldCount > 0 || storeTotalSales > 0) && (
+                  {!isClassified && (soldCount > 0 || storeTotalSales > 0) && (
                     <>
                       <span className="text-slate-300">|</span>
                       <span className="text-slate-600 font-bold">
                         +{soldCount > 0 ? soldCount : storeTotalSales} vendidos
                       </span>
+                    </>
+                  )}
+                  {isClassified && (
+                    <>
+                      <span className="text-slate-300">|</span>
+                      <span className="text-indigo-700 font-bold">Trato directo</span>
                     </>
                   )}
                 </div>
@@ -368,7 +427,8 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                   )}
                 </div>
 
-                {!isUsd && showPrice && (
+                {/* Sello de Fideicomiso: oculto en Modo Clasificados (Task 63B.1) */}
+                {!isClassified && !isUsd && showPrice && (
                   <p className="text-xs text-emerald-700 font-bold mt-1.5 flex items-center gap-1.5">
                     <span>🛡️</span>
                     <span>Pagás con Compra Protegida en Fideicomiso Mission Vende</span>
@@ -376,31 +436,41 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 )}
               </div>
 
+              {/* Bloque Logístico / Ubicación */}
               <div className="space-y-2.5 mb-5">
-                {isPhysicalProduct && (
-                  <div className="flex items-start gap-2.5 text-xs">
-                    <span className="text-base leading-none mt-0.5">🚚</span>
+                {isClassified ? (
+                  <div className="flex items-start gap-2.5 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                    <span className="text-base leading-none mt-0.5">📍</span>
                     <div>
-                      <p className="font-bold text-slate-800">
-                        Envío local con Neo Mandados o retiro en comercio
-                      </p>
-                      <p className="text-slate-500 font-medium">
-                        Cotización automática por distancia en {storeLocation} al finalizar la
-                        compra.
+                      <p className="font-bold text-slate-900">Ubicación: {storeLocation}</p>
+                      <p className="text-slate-500 font-medium mt-0.5">
+                        Coordiná visita, documentación o presupuesto directamente con el vendedor.
                       </p>
                     </div>
                   </div>
-                )}
+                ) : (
+                  <>
+                    {isPhysicalProduct && (
+                      <div className="flex items-start gap-2.5 text-xs">
+                        <span className="text-base leading-none mt-0.5">{deliveryCopy.icon}</span>
+                        <div>
+                          <p className="font-bold text-slate-800">{deliveryCopy.title}</p>
+                          <p className="text-slate-500 font-medium">{deliveryCopy.subtitle}</p>
+                        </div>
+                      </div>
+                    )}
 
-                {isPhysicalProduct && product.status === 'DISPONIBLE' && (
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="font-black text-slate-900">Stock disponible:</span>
-                    <span className="text-slate-600 font-bold">
-                      {product.stock === 1
-                        ? '¡Última unidad disponible!'
-                        : `${product.stock} unidades disponibles`}
-                    </span>
-                  </div>
+                    {isPhysicalProduct && product.status === 'DISPONIBLE' && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-black text-slate-900">Stock disponible:</span>
+                        <span className="text-slate-600 font-bold">
+                          {product.stock === 1
+                            ? '¡Última unidad disponible!'
+                            : `${product.stock} unidades disponibles`}
+                        </span>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -451,7 +521,42 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
               ) : (
                 product.status === 'DISPONIBLE' && (
                   <div className="space-y-2.5 mb-5">
-                    {canBuyDirectly ? (
+                    {isClassified ? (
+                      <>
+                        {whatsAppUrl ? (
+                          <a
+                            href={whatsAppUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 px-4 rounded-xl text-base shadow-md shadow-emerald-600/20 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
+                          >
+                            <span>💬</span>
+                            <span>Contactar por WhatsApp</span>
+                          </a>
+                        ) : (
+                          <a
+                            href="#preguntas-publicacion"
+                            className="w-full bg-[#1a237e] hover:bg-[#121858] text-white font-black py-3.5 px-4 rounded-xl text-base shadow-md transition-all flex items-center justify-center gap-2"
+                          >
+                            <span>💬</span>
+                            <span>Consultar al vendedor abajo</span>
+                          </a>
+                        )}
+
+                        {isService && (
+                          <button
+                            type="button"
+                            onClick={requestContact}
+                            disabled={isPurchasing || isRedirecting}
+                            className="w-full bg-white hover:bg-indigo-50 text-[#1a237e] border border-[#1a237e]/30 font-bold py-2.5 rounded-xl text-xs transition-colors"
+                          >
+                            {isRedirecting
+                              ? 'Enviando...'
+                              : 'Abrir solicitud en el chat interno de Mission Vende'}
+                          </button>
+                        )}
+                      </>
+                    ) : canBuyDirectly ? (
                       <button
                         type="button"
                         onClick={requestPurchase}
@@ -551,13 +656,15 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           </div>
         </div>
 
-        <ProductQuestionsSection
-          productId={productId}
-          questions={product.questions}
-          visibleStoreName={visibleStoreName}
-          isOwner={isOwner}
-          currentUserId={currentUserId}
-        />
+        <div id="preguntas-publicacion">
+          <ProductQuestionsSection
+            productId={productId}
+            questions={product.questions}
+            visibleStoreName={visibleStoreName}
+            isOwner={isOwner}
+            currentUserId={currentUserId}
+          />
+        </div>
 
         <div
           ref={reviewsSectionRef}

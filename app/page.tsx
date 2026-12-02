@@ -96,6 +96,7 @@ const buildUrl = (
 export default async function HomePage({ searchParams }: { searchParams: SearchParams }) {
   const resolvedParams = await searchParams;
 
+  const searchQuery = (resolvedParams.search || '').trim();
   const isSearchActive = Object.keys(resolvedParams).some(
     (key) => resolvedParams[key] !== undefined && resolvedParams[key] !== '' && key !== 'page'
   );
@@ -121,11 +122,9 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   const activeCategoryNode = activePath[activePath.length - 1] || null;
   const activeLevel2Id = activePath[1]?.id || '';
 
-  // Sidebar lateral en escritorio SOLO cuando hay búsqueda o categoría activa (Task 63A.1)
-  const showScopedSidebar = Boolean(currentCategoryId || resolvedParams.search);
+  const showScopedSidebar = Boolean(currentCategoryId || searchQuery);
   const sidebarSubcategories: CategoryNode[] = activeRootNode?.children || [];
 
-  // Píldoras táctiles en móvil cuando el usuario entró a una categoría
   const mobilePills: CategoryNode[] = activeCategoryNode
     ? activeCategoryNode.children && activeCategoryNode.children.length > 0
       ? activeCategoryNode.children
@@ -139,6 +138,9 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
     : isSearchActive
       ? 'Resultados de tu búsqueda'
       : 'Últimas publicaciones';
+
+  // Llamado contextual al Mercado Inverso cuando hay búsqueda por texto con 0 o menos de 3 resultados
+  const showReverseMarketCta = Boolean(searchQuery && pagination.totalItems < 3);
 
   return (
     <main className="min-h-screen bg-slate-50 font-sans">
@@ -198,7 +200,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
         </div>
       </div>
 
-      {/* Píldoras Táctiles de Subcategorías en Móvil (solo al entrar a una categoría) */}
+      {/* Píldoras Táctiles de Subcategorías en Móvil */}
       {mobilePills.length > 0 && (
         <div className="lg:hidden bg-slate-50 border-b border-slate-200/80">
           <div className="container mx-auto px-4 py-2.5 flex gap-2 overflow-x-auto scrollbar-hide items-center">
@@ -273,7 +275,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
               : 'block'
           }
         >
-          {/* Sidebar Acotado: SOLO aparece en búsqueda o dentro de una categoría activa */}
+          {/* Sidebar Acotado */}
           {showScopedSidebar && (
             <aside className="hidden lg:block lg:col-span-3 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs sticky top-44 max-h-[calc(100vh-12rem)] overflow-y-auto">
               <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-100">
@@ -370,7 +372,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
             </div>
 
             {products.length === 0 ? (
-              <div className="py-24 text-center bg-white rounded-3xl border border-gray-100 shadow-sm px-4">
+              <div className="py-16 text-center bg-white rounded-3xl border border-gray-100 shadow-sm px-4">
                 <p className="text-6xl mb-4">🔍</p>
                 <p className="text-xl text-gray-900 font-bold">No encontramos publicaciones.</p>
                 <p className="text-gray-500 mt-2 text-sm font-medium">
@@ -437,6 +439,31 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
                   </div>
                 )}
               </>
+            )}
+
+            {/* Integración Contextual con Mercado Inverso (< 3 resultados en búsqueda — Task 63B.3) */}
+            {showReverseMarketCta && (
+              <div className="mt-8 rounded-3xl bg-gradient-to-r from-purple-900 via-[#1a237e] to-indigo-900 p-6 md:p-7 text-white shadow-md border border-purple-400/20 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <span className="inline-block text-[10px] font-black uppercase tracking-widest bg-white/15 px-2.5 py-0.5 rounded-full">
+                    🔄 Mercado Inverso
+                  </span>
+                  <h2 className="text-lg sm:text-xl font-black tracking-tight">
+                    ¿No encontraste exactamente &quot;{searchQuery}&quot;?
+                  </h2>
+                  <p className="text-xs sm:text-sm text-blue-100 font-medium">
+                    Publicalo en el Mercado Inverso y dejá que los comercios de Misiones te pasen
+                    su oferta.
+                  </p>
+                </div>
+
+                <Link
+                  href={`/se-busca?q=${encodeURIComponent(searchQuery)}`}
+                  className="shrink-0 bg-white hover:bg-slate-100 text-[#1a237e] font-black px-5 py-3 rounded-xl text-xs sm:text-sm shadow-sm transition-transform hover:-translate-y-0.5"
+                >
+                  Pedirlo en Mercado Inverso →
+                </Link>
+              </div>
             )}
           </section>
         </div>

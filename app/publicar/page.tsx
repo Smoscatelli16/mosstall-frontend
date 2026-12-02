@@ -16,7 +16,13 @@ import {
   getCurrencySymbol,
   parseCurrencyInput,
 } from '../../lib/currency';
-import { CategoryNode, ListingType, isVehicleCategoryInTree } from '../../lib/categoryTree';
+import {
+  CategoryNode,
+  DeliveryMode,
+  ListingType,
+  isClassifiedCategoryInTree,
+  isVehicleCategoryInTree,
+} from '../../lib/categoryTree';
 import CategorySelector from './components/CategorySelector';
 import VehicleSpecsSection from './components/VehicleSpecsSection';
 
@@ -29,6 +35,32 @@ type Store = {
   type: StoreType;
   logoUrl?: string | null;
 };
+
+const DELIVERY_MODE_OPTIONS: Array<{
+  value: DeliveryMode;
+  title: string;
+  subtitle: string;
+  icon: string;
+}> = [
+  {
+    value: 'BOTH',
+    title: 'Envío con Neo Mandados y retiro en local',
+    subtitle: 'El comprador elige entrega a domicilio o retiro.',
+    icon: '🚚 + 🏪',
+  },
+  {
+    value: 'DELIVERY_ONLY',
+    title: 'Solo envío con Neo Mandados',
+    subtitle: 'Despacho exclusivo por cadetería local.',
+    icon: '🚚',
+  },
+  {
+    value: 'PICKUP_ONLY',
+    title: 'Solo retiro en local / punto de entrega',
+    subtitle: 'Sin envío a domicilio; coordinación de retiro.',
+    icon: '🏪',
+  },
+];
 
 export default function PublishPage() {
   const router = useRouter();
@@ -51,6 +83,7 @@ export default function PublishPage() {
   const [description, setDescription] = useState('');
   const [priceInput, setPriceInput] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>('ARS');
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>('BOTH');
   const [stock, setStock] = useState('1');
 
   const [images, setImages] = useState<string[]>([]);
@@ -175,6 +208,11 @@ export default function PublishPage() {
     [categories, categoryId]
   );
 
+  const isClassifiedCategory = useMemo(
+    () => isClassifiedCategoryInTree(categories, categoryId),
+    [categories, categoryId]
+  );
+
   const getTitlePlaceholder = () => {
     if (type === 'SERVICIO') return 'Ej: Servicio de Jardinería Profesional';
     if (type === 'INFOPRODUCTO') return 'Ej: Guía de Entrenamiento en Casa (PDF)';
@@ -222,7 +260,7 @@ export default function PublishPage() {
     }
 
     const numStock = parseInt(stock, 10);
-    if (type === 'PRODUCTO' && (!stock || numStock < 1)) {
+    if (type === 'PRODUCTO' && !isClassifiedCategory && (!stock || numStock < 1)) {
       toast.warning('El stock disponible debe ser al menos 1.');
       setIsSubmitting(false);
       return;
@@ -234,9 +272,10 @@ export default function PublishPage() {
       description,
       price: parsedPrice,
       currency,
+      deliveryMode: type === 'PRODUCTO' && !isClassifiedCategory ? deliveryMode : 'BOTH',
       categoryId,
       type,
-      stock: type === 'PRODUCTO' ? numStock : 1,
+      stock: type === 'PRODUCTO' ? (isClassifiedCategory ? 1 : numStock) : 1,
       images,
       condition: type === 'PRODUCTO' && condition ? condition : null,
       brand: isVehicleCategory ? brand : null,
@@ -419,19 +458,66 @@ export default function PublishPage() {
                     </div>
                   </div>
 
-                  <div>
-                    <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
-                      Stock Disponible
-                    </label>
-                    <input
-                      type="number"
-                      value={stock}
-                      onChange={(e) => setStock(e.target.value)}
-                      min="1"
-                      className="w-full rounded-xl border border-gray-200 bg-slate-50 p-3.5 text-gray-900 font-medium focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e] transition-all outline-none"
-                      placeholder="Cantidad"
-                    />
+                  {!isClassifiedCategory && (
+                    <div>
+                      <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
+                        Stock Disponible
+                      </label>
+                      <input
+                        type="number"
+                        value={stock}
+                        onChange={(e) => setStock(e.target.value)}
+                        min="1"
+                        className="w-full rounded-xl border border-gray-200 bg-slate-50 p-3.5 text-gray-900 font-medium focus:border-[#1a237e] focus:ring-2 focus:ring-[#1a237e] transition-all outline-none"
+                        placeholder="Cantidad"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Modalidad de Entrega (Task 63B.2 — solo para productos físicos enviables) */}
+              {type === 'PRODUCTO' && !isClassifiedCategory && (
+                <div>
+                  <label className="mb-2.5 block text-sm font-bold text-gray-700 uppercase tracking-wide">
+                    Modalidad de Entrega
+                  </label>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {DELIVERY_MODE_OPTIONS.map((option) => {
+                      const isSelected = deliveryMode === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => setDeliveryMode(option.value)}
+                          className={`text-left p-4 rounded-2xl border-2 transition-all ${
+                            isSelected
+                              ? 'border-[#1a237e] bg-indigo-50/70 shadow-xs'
+                              : 'border-slate-200 bg-slate-50/60 hover:border-slate-300'
+                          }`}
+                        >
+                          <span className="text-base block mb-1">{option.icon}</span>
+                          <p className="text-xs font-black text-slate-900 leading-snug">
+                            {option.title}
+                          </p>
+                          <p className="text-[11px] text-slate-500 font-medium mt-1 leading-relaxed">
+                            {option.subtitle}
+                          </p>
+                        </button>
+                      );
+                    })}
                   </div>
+                </div>
+              )}
+
+              {isClassifiedCategory && (
+                <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-xs text-slate-700 font-medium flex items-start gap-2.5">
+                  <span className="text-base leading-none mt-0.5">💬</span>
+                  <p>
+                    <strong>Modo Clasificados activo:</strong> esta publicación se mostrará con{' '}
+                    <strong>contacto directo por WhatsApp</strong> con tu teléfono comercial, sin
+                    envío por Neo Mandados ni bloqueo de stock.
+                  </p>
                 </div>
               )}
 
@@ -509,7 +595,7 @@ export default function PublishPage() {
                     />
                   </div>
 
-                  {parsedPrice > 0 && currency === 'ARS' && (
+                  {parsedPrice > 0 && currency === 'ARS' && !isClassifiedCategory && (
                     <div className="mt-3 p-3 bg-green-50 rounded-lg border border-green-100 flex items-center gap-2">
                       <span className="text-xl">💰</span>
                       <p className="text-sm text-green-800 font-medium">
@@ -524,7 +610,7 @@ export default function PublishPage() {
                     </div>
                   )}
 
-                  {currency === 'USD' && (
+                  {currency === 'USD' && !isClassifiedCategory && (
                     <div className="mt-3 p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-900 font-medium">
                       💵 Las publicaciones en <strong>Dólares (U$S)</strong> habilitan el flujo de{' '}
                       <strong>acuerdo directo con el comprador</strong> en el checkout, evitando

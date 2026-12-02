@@ -1,5 +1,6 @@
 // app/product/[productId]/types.ts
 import type { CurrencyCode } from '../../../lib/currency';
+import type { DeliveryMode } from '../../../lib/categoryTree';
 
 export type CategoryBreadcrumbItem = {
   id: string;
@@ -36,6 +37,7 @@ export type StoreInfo = {
   totalReviews: number;
   totalSales: number;
   isMpConnected?: boolean;
+  contactPhone?: string | null;
   address?: {
     city: string;
     province: string;
@@ -62,6 +64,7 @@ export type Product = {
   description: string;
   price: number;
   currency?: CurrencyCode;
+  deliveryMode?: DeliveryMode;
   images: string[];
   createdAt: string;
   store: StoreInfo;

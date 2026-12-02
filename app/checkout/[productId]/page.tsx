@@ -25,6 +25,20 @@ import {
   getAccessToken,
 } from '../../../lib/authSession';
 import { formatProductPrice, normalizeCurrencyCode } from '../../../lib/currency';
+import {
+  DeliveryMode,
+  buildWhatsAppDirectUrl,
+  isClassifiedListing,
+} from '../../../lib/categoryTree';
+
+type ClassifiedRedirectInfo = {
+  id: string;
+  title: string;
+  formattedPrice: string;
+  sellerName: string;
+  image?: string;
+  whatsAppUrl: string | null;
+};
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -32,6 +46,8 @@ export default function CheckoutPage() {
   const genericId = params?.productId as string;
 
   const [checkoutData, setCheckoutData] = useState<CheckoutData | null>(null);
+  const [classifiedInfo, setClassifiedInfo] = useState<ClassifiedRedirectInfo | null>(null);
+  const [productDeliveryMode, setProductDeliveryMode] = useState<DeliveryMode>('BOTH');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,6 +102,52 @@ export default function CheckoutPage() {
         if (prodRes.ok) {
           const product = await prodRes.json();
           const currency = normalizeCurrencyCode(product.currency);
+          const breadcrumbTokens = Array.isArray(product.categoryBreadcrumb)
+            ? product.categoryBreadcrumb.map((b: any) => b.slug || b.name)
+            : [];
+          const hasVehicleSpecs = Boolean(
+            product.brand ||
+              product.model ||
+              product.year ||
+              (product.mileage !== null && product.mileage !== undefined)
+          );
+
+          // Bloqueo preventivo para Modo Clasificados (Task 63B.1)
+          const classified = isClassifiedListing({
+            type: product.type,
+            price: product.price,
+            categorySlugOrName: product.category?.slug || product.category?.name,
+            breadcrumbSlugsOrNames: breadcrumbTokens,
+            hasVehicleSpecs,
+          });
+
+          if (classified) {
+            const formattedPrice =
+              product.price > 0 ? formatProductPrice(product.price, currency) : 'A Cotizar';
+            setClassifiedInfo({
+              id: product.id,
+              title: product.title,
+              formattedPrice,
+              sellerName: product.store?.name || product.creator?.name || 'Vendedor',
+              image: product.images?.[0],
+              whatsAppUrl: buildWhatsAppDirectUrl({
+                rawPhone: product.store?.contactPhone,
+                productTitle: product.title,
+                formattedPrice,
+                productUrl: `https://mosstall-frontend.vercel.app/product/${product.id}`,
+              }),
+            });
+            setLoading(false);
+            return;
+          }
+
+          const mode: DeliveryMode =
+            product.deliveryMode === 'DELIVERY_ONLY' || product.deliveryMode === 'PICKUP_ONLY'
+              ? product.deliveryMode
+              : 'BOTH';
+          setProductDeliveryMode(mode);
+          setDeliveryType(mode === 'DELIVERY_ONLY' ? 'SHIPPING' : 'PICKUP');
+
           const mpConnected = currency === 'ARS' && Boolean(product.store?.isMpConnected);
           currentData = {
             type: 'PRODUCT',
@@ -139,6 +201,16 @@ export default function CheckoutPage() {
 
     void fetchCheckoutData();
   }, [genericId, router]);
+
+  const handleDeliveryTypeChange = (nextType: DeliveryType) => {
+    if (productDeliveryMode === 'DELIVERY_ONLY' && nextType !== 'SHIPPING') {
+      return;
+    }
+    if (productDeliveryMode === 'PICKUP_ONLY' && nextType !== 'PICKUP') {
+      return;
+    }
+    setDeliveryType(nextType);
+  };
 
   const isUsdCheckout = checkoutData?.currency === 'USD';
 
@@ -258,7 +330,6 @@ export default function CheckoutPage() {
     setError(message);
   }, []);
 
-  // Flujo seguro para publicaciones en USD: acuerdo directo con el vendedor (Task 61C.1)
   const handleStartUsdAgreement = async () => {
     const token = getAccessToken();
     if (!token) {
@@ -373,6 +444,70 @@ export default function CheckoutPage() {
     );
   }
 
+  // Derivación preventiva para Modo Clasificados (Task 63B.1)
+  if (classifiedInfo) {
+    return (
+      <main className="min-h-[calc(100vh-56px)] bg-slate-50 text-slate-900 py-8 px-4 font-sans flex items-center justify-center">
+        <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 max-w-lg w-full shadow-sm space-y-5">
+          <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
+            {classifiedInfo.image && (
+              <img
+                src={classifiedInfo.image}
+                alt={classifiedInfo.title}
+                className="h-16 w-16 rounded-2xl object-cover border border-slate-200 shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <span className="inline-block text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-[#1a237e] border border-indigo-200 px-2 py-0.5 rounded-md mb-1">
+                Modo Clasificados · Contacto Directo
+              </span>
+              <h1 className="text-lg font-black text-slate-900 truncate">{classifiedInfo.title}</h1>
+              <p className="text-xs text-slate-500 font-semibold">
+                Publicado por: {classifiedInfo.sellerName}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+              Valor de referencia
+            </span>
+            <span className="text-2xl font-black text-[#1a237e]">
+              {classifiedInfo.formattedPrice}
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-600 leading-relaxed bg-indigo-50/70 border border-indigo-100 rounded-2xl p-4 font-medium">
+            Las publicaciones de vehículos, inmuebles y servicios a cotizar se acuerdan{' '}
+            <strong>directamente con el vendedor</strong>, sin despacho por cadetería ni cobro con
+            carrito tradicional.
+          </p>
+
+          <div className="space-y-2.5 pt-1">
+            {classifiedInfo.whatsAppUrl && (
+              <a
+                href={classifiedInfo.whatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 px-4 rounded-xl text-sm shadow-md transition-colors flex items-center justify-center gap-2"
+              >
+                <span>💬</span>
+                <span>Contactar por WhatsApp</span>
+              </a>
+            )}
+
+            <Link
+              href={`/product/${classifiedInfo.id}`}
+              className="block w-full text-center py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-black text-slate-700 transition-colors"
+            >
+              ← Volver a la publicación
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   if (error && !checkoutData) {
     return (
       <div className="min-h-[calc(100vh-56px)] bg-slate-50 flex items-center justify-center px-4">
@@ -383,7 +518,6 @@ export default function CheckoutPage() {
 
   if (!checkoutData) return null;
 
-  // Vista dedicada para operaciones en USD (Task 61C.1)
   if (isUsdCheckout) {
     return (
       <main className="min-h-[calc(100vh-56px)] bg-slate-50 text-slate-900 py-8 px-4 font-sans flex items-center justify-center">
@@ -517,16 +651,41 @@ export default function CheckoutPage() {
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
             <div className="lg:col-span-7 space-y-4">
-              <DeliveryAddressSection
-                storeId={checkoutData.storeId}
-                deliveryType={deliveryType}
-                onDeliveryTypeChange={setDeliveryType}
-                selectedAddressId={selectedAddressId}
-                shippingCost={shippingCost}
-                shippingDistanceKm={shippingDistanceKm}
-                onQuoteReady={handleQuoteReady}
-                onQuoteReset={handleQuoteReset}
-              />
+              {productDeliveryMode === 'PICKUP_ONLY' ? (
+                <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+                  <h2 className="text-base font-black text-slate-900">Modalidad de Entrega</h2>
+                  <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-slate-800 font-semibold flex items-start gap-2.5">
+                    <span className="text-base leading-none mt-0.5">🏪</span>
+                    <div>
+                      <p className="font-black text-[#1a237e]">
+                        Solo retiro en local / punto de entrega
+                      </p>
+                      <p className="text-slate-600 font-medium mt-0.5">
+                        El vendedor configuró este artículo únicamente para retiro sin costo de
+                        envío.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {productDeliveryMode === 'DELIVERY_ONLY' && (
+                    <div className="px-4 py-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-[#1a237e]">
+                      🚚 Este producto ofrece únicamente envío a domicilio con Neo Mandados.
+                    </div>
+                  )}
+                  <DeliveryAddressSection
+                    storeId={checkoutData.storeId}
+                    deliveryType={deliveryType}
+                    onDeliveryTypeChange={handleDeliveryTypeChange}
+                    selectedAddressId={selectedAddressId}
+                    shippingCost={shippingCost}
+                    shippingDistanceKm={shippingDistanceKm}
+                    onQuoteReady={handleQuoteReady}
+                    onQuoteReset={handleQuoteReset}
+                  />
+                </div>
+              )}
 
               <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm">
                 <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2.5 mb-3.5">
