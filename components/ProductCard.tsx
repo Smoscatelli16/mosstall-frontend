@@ -31,6 +31,16 @@ type Product = {
   mileage?: number | null;
 };
 
+const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
+
+const isRecentlyPublished = (createdAt?: string): boolean => {
+  if (!createdAt) return false;
+  const createdTs = new Date(createdAt).getTime();
+  if (!Number.isFinite(createdTs)) return false;
+  const ageMs = Date.now() - createdTs;
+  return ageMs >= 0 && ageMs <= FORTY_EIGHT_HOURS_MS;
+};
+
 export default function ProductCard({ product }: { product: Product }) {
   const showPrice = product.price > 0;
   const isService = product.type === 'SERVICIO';
@@ -49,6 +59,7 @@ export default function ProductCard({ product }: { product: Product }) {
   const hasVehicleSpecs = product.brand || product.model || product.year;
   const mainImage = product.images && product.images.length > 0 ? product.images[0] : null;
   const sellerDisplayName = product.store?.name || product.creator?.name || 'Tienda Oficial';
+  const isRecentBadgeVisible = isRecentlyPublished(product.createdAt);
 
   return (
     <Link
@@ -67,8 +78,8 @@ export default function ProductCard({ product }: { product: Product }) {
           <span className="text-4xl filter grayscale opacity-20 text-black">{typeIcon}</span>
         )}
 
-        {/* Etiqueta NUEVO en Rojo Corporativo */}
-        {product.condition === 'NUEVO' && (
+        {/* Etiqueta NUEVO: solo durante las primeras 48 horas desde la publicación (Task 63A.3) */}
+        {isRecentBadgeVisible && (
           <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-white rounded-md shadow-sm bg-[#d50000] z-10">
             NUEVO
           </span>

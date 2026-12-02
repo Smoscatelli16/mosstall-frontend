@@ -3,6 +3,7 @@ import { Metadata } from 'next';
 import Link from 'next/link';
 import ProductCard from '../components/ProductCard';
 import StorefrontFilters from '../components/StorefrontFilters';
+import CategoriesDropdown from '../components/CategoriesDropdown';
 import HeroCarousel from '../components/HeroCarousel';
 import SearchTracker from '@/components/SearchTracker';
 import {
@@ -14,8 +15,16 @@ import {
 
 type SearchParams = Promise<{ [key: string]: string | undefined }>;
 
-const API_ORIGIN =
-  process.env.NEXT_PUBLIC_API_URL || 'https://mosstall-desa-production.up.railway.app/api';
+const resolveServerApiBase = (): string => {
+  const raw = (
+    process.env.NEXT_PUBLIC_API_URL || 'https://mosstall-desa-production.up.railway.app/api'
+  )
+    .trim()
+    .replace(/\/$/, '');
+  return raw.endsWith('/api') ? raw : `${raw}/api`;
+};
+
+const API_BASE_SERVER = resolveServerApiBase();
 
 export async function generateMetadata({
   searchParams,
@@ -39,7 +48,7 @@ async function getProductsData(resolvedParams: { [key: string]: string | undefin
   });
 
   try {
-    const res = await fetch(`${API_ORIGIN.replace(/\/$/, '')}/products?${params.toString()}`, {
+    const res = await fetch(`${API_BASE_SERVER}/products?${params.toString()}`, {
       cache: 'no-store',
     });
     if (!res.ok) return { products: [], pagination: { currentPage: 1, totalPages: 1, totalItems: 0 } };
@@ -51,7 +60,7 @@ async function getProductsData(resolvedParams: { [key: string]: string | undefin
 
 async function getCategoryTree(): Promise<CategoryNode[]> {
   try {
-    const res = await fetch(`${API_ORIGIN.replace(/\/$/, '')}/categories/tree`, {
+    const res = await fetch(`${API_BASE_SERVER}/categories/tree`, {
       cache: 'no-store',
     });
     if (!res.ok) return [];
@@ -108,18 +117,22 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
 
   const visibleRoots = filterTreeByStoreType(categories, currentType);
   const activePath = currentCategoryId ? findCategoryPath(categories, currentCategoryId) : [];
+  const activeRootNode = activePath[0] || null;
   const activeCategoryNode = activePath[activePath.length - 1] || null;
-  const activeRootId = activePath[0]?.id || '';
   const activeLevel2Id = activePath[1]?.id || '';
 
-  // Píldoras dinámicas táctiles para móvil: baja al nivel hijo inmediato o muestra hermanos si ya está en nivel 3
+  // Sidebar lateral en escritorio SOLO cuando hay búsqueda o categoría activa (Task 63A.1)
+  const showScopedSidebar = Boolean(currentCategoryId || resolvedParams.search);
+  const sidebarSubcategories: CategoryNode[] = activeRootNode?.children || [];
+
+  // Píldoras táctiles en móvil cuando el usuario entró a una categoría
   const mobilePills: CategoryNode[] = activeCategoryNode
     ? activeCategoryNode.children && activeCategoryNode.children.length > 0
       ? activeCategoryNode.children
       : activePath.length >= 2 && activePath[activePath.length - 2]?.children
         ? activePath[activePath.length - 2].children || []
-        : visibleRoots
-    : visibleRoots;
+        : []
+    : [];
 
   const activeHeading = activeCategoryNode
     ? activeCategoryNode.name
@@ -135,16 +148,17 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
 
       <StorefrontFilters categories={categories} />
 
-      {/* Pestañas de Tipo de Publicación */}
-      <div className="bg-white border-b border-gray-200 sticky top-16 z-30 shadow-xs">
-        <div className="container mx-auto px-4 py-3 flex gap-2.5 overflow-x-auto scrollbar-hide items-center">
-          <span className="text-xs font-bold text-gray-400 uppercase tracking-widest mr-1 shrink-0">
-            Ver:
-          </span>
+      {/* Barra Secundaria estilo Mercado Libre: Menú Categorías ▾ + Pestañas de Tipo */}
+      <div className="bg-white border-b border-gray-200 sticky top-[116px] md:top-[120px] z-30 shadow-xs">
+        <div className="container mx-auto px-4 py-2.5 flex gap-2.5 overflow-x-auto scrollbar-hide items-center">
+          <CategoriesDropdown categories={visibleRoots} currentCategoryId={currentCategoryId} />
+
+          <span className="h-5 w-px bg-slate-200 shrink-0" />
+
           <Link
             href={buildUrl(resolvedParams, { type: null, categoryId: null })}
             className={`px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
-              !currentType
+              !currentType && !currentCategoryId
                 ? 'bg-[#1a237e] text-white shadow-sm'
                 : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
             }`}
@@ -184,7 +198,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
         </div>
       </div>
 
-      {/* Píldoras Táctiles Horizontales de Categorías / Subcategorías (Móvil y Tablet < lg) */}
+      {/* Píldoras Táctiles de Subcategorías en Móvil (solo al entrar a una categoría) */}
       {mobilePills.length > 0 && (
         <div className="lg:hidden bg-slate-50 border-b border-slate-200/80">
           <div className="container mx-auto px-4 py-2.5 flex gap-2 overflow-x-auto scrollbar-hide items-center">
@@ -252,108 +266,98 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
           </nav>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-          {/* Árbol Lateral Jerárquico (Exclusivo Escritorio >= lg) */}
-          <aside className="hidden lg:block lg:col-span-3 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs sticky top-36 max-h-[calc(100vh-10rem)] overflow-y-auto">
-            <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-100">
-              <h2 className="text-xs font-black text-slate-900 uppercase tracking-wider">
-                Categorías
-              </h2>
-              {currentCategoryId && (
+        <div
+          className={
+            showScopedSidebar && (sidebarSubcategories.length > 0 || visibleRoots.length > 0)
+              ? 'grid grid-cols-1 lg:grid-cols-12 gap-7 items-start'
+              : 'block'
+          }
+        >
+          {/* Sidebar Acotado: SOLO aparece en búsqueda o dentro de una categoría activa */}
+          {showScopedSidebar && (
+            <aside className="hidden lg:block lg:col-span-3 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs sticky top-44 max-h-[calc(100vh-12rem)] overflow-y-auto">
+              <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-100">
+                <h2 className="text-xs font-black text-slate-900 uppercase tracking-wider truncate">
+                  {activeRootNode ? activeRootNode.name : 'Filtrar por rubro'}
+                </h2>
                 <Link
                   href={buildUrl(resolvedParams, { categoryId: null })}
-                  className="text-[11px] font-bold text-[#1a237e] hover:underline"
+                  className="text-[11px] font-bold text-[#1a237e] hover:underline shrink-0"
                 >
-                  Ver todas
+                  Todas
                 </Link>
+              </div>
+
+              {activeRootNode && sidebarSubcategories.length > 0 ? (
+                <ul className="space-y-1">
+                  {sidebarSubcategories.map((sub) => {
+                    const isSubActive = sub.id === currentCategoryId;
+                    const isSubExpanded = sub.id === activeLevel2Id;
+
+                    return (
+                      <li key={sub.id}>
+                        <Link
+                          href={buildUrl(resolvedParams, { categoryId: sub.id })}
+                          className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                            isSubActive
+                              ? 'bg-[#1a237e] text-white'
+                              : isSubExpanded
+                                ? 'bg-indigo-50 text-[#1a237e]'
+                                : 'text-slate-700 hover:bg-slate-50 hover:text-[#1a237e]'
+                          }`}
+                        >
+                          <span className="truncate">{sub.name}</span>
+                          {sub.children && sub.children.length > 0 && (
+                            <span className="text-[10px] opacity-75">
+                              {isSubExpanded ? '▾' : '›'}
+                            </span>
+                          )}
+                        </Link>
+
+                        {isSubExpanded && sub.children && sub.children.length > 0 && (
+                          <ul className="mt-1 ml-3 pl-2.5 border-l border-indigo-200 space-y-0.5">
+                            {sub.children.map((leaf) => {
+                              const isLeafActive = leaf.id === currentCategoryId;
+                              return (
+                                <li key={leaf.id}>
+                                  <Link
+                                    href={buildUrl(resolvedParams, { categoryId: leaf.id })}
+                                    className={`block px-2.5 py-1.5 rounded-lg text-[11px] transition-colors truncate ${
+                                      isLeafActive
+                                        ? 'bg-emerald-600 text-white font-black'
+                                        : 'text-slate-600 hover:text-[#1a237e] hover:bg-indigo-50/50 font-medium'
+                                    }`}
+                                  >
+                                    {leaf.name}
+                                  </Link>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <ul className="space-y-1">
+                  {visibleRoots.map((root) => (
+                    <li key={root.id}>
+                      <Link
+                        href={buildUrl(resolvedParams, { categoryId: root.id })}
+                        className="block px-3 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-[#1a237e] truncate"
+                      >
+                        {root.name}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
               )}
-            </div>
+            </aside>
+          )}
 
-            <ul className="space-y-1">
-              {visibleRoots.map((root) => {
-                const isRootActive = root.id === currentCategoryId;
-                const isRootExpanded = root.id === activeRootId;
-
-                return (
-                  <li key={root.id}>
-                    <Link
-                      href={buildUrl(resolvedParams, { categoryId: root.id })}
-                      className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
-                        isRootActive
-                          ? 'bg-[#1a237e] text-white'
-                          : isRootExpanded
-                            ? 'bg-indigo-50 text-[#1a237e]'
-                            : 'text-slate-700 hover:bg-slate-50 hover:text-[#1a237e]'
-                      }`}
-                    >
-                      <span className="truncate">{root.name}</span>
-                      {root.children && root.children.length > 0 && (
-                        <span className="text-[10px] opacity-70">{isRootExpanded ? '▾' : '›'}</span>
-                      )}
-                    </Link>
-
-                    {/* Nivel 2 desplegado al seleccionar rama */}
-                    {isRootExpanded && root.children && root.children.length > 0 && (
-                      <ul className="mt-1 ml-3 pl-2.5 border-l border-slate-200 space-y-1">
-                        {root.children.map((sub) => {
-                          const isSubActive = sub.id === currentCategoryId;
-                          const isSubExpanded = sub.id === activeLevel2Id;
-
-                          return (
-                            <li key={sub.id}>
-                              <Link
-                                href={buildUrl(resolvedParams, { categoryId: sub.id })}
-                                className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                                  isSubActive
-                                    ? 'bg-[#1a237e] text-white font-bold'
-                                    : isSubExpanded
-                                      ? 'text-[#1a237e] bg-indigo-50/70 font-bold'
-                                      : 'text-slate-600 hover:text-[#1a237e] hover:bg-slate-50'
-                                }`}
-                              >
-                                <span className="truncate">{sub.name}</span>
-                                {sub.children && sub.children.length > 0 && (
-                                  <span className="text-[10px] opacity-70">
-                                    {isSubExpanded ? '▾' : '›'}
-                                  </span>
-                                )}
-                              </Link>
-
-                              {/* Nivel 3 desplegado */}
-                              {isSubExpanded && sub.children && sub.children.length > 0 && (
-                                <ul className="mt-1 ml-2.5 pl-2.5 border-l border-indigo-200 space-y-0.5">
-                                  {sub.children.map((leaf) => {
-                                    const isLeafActive = leaf.id === currentCategoryId;
-                                    return (
-                                      <li key={leaf.id}>
-                                        <Link
-                                          href={buildUrl(resolvedParams, { categoryId: leaf.id })}
-                                          className={`block px-2.5 py-1.5 rounded-lg text-[11px] transition-colors truncate ${
-                                            isLeafActive
-                                              ? 'bg-emerald-600 text-white font-black'
-                                              : 'text-slate-600 hover:text-[#1a237e] hover:bg-indigo-50/50 font-medium'
-                                          }`}
-                                        >
-                                          {leaf.name}
-                                        </Link>
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </aside>
-
-          {/* Grilla Principal de Productos */}
-          <section className="lg:col-span-9">
+          {/* Grilla Principal de Publicaciones */}
+          <section className={showScopedSidebar ? 'lg:col-span-9' : 'w-full'}>
             <div className="flex items-center justify-between gap-3 mb-6">
               <h1 className="text-2xl md:text-3xl text-gray-900 font-black tracking-tight">
                 {activeHeading}
@@ -370,7 +374,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
                 <p className="text-6xl mb-4">🔍</p>
                 <p className="text-xl text-gray-900 font-bold">No encontramos publicaciones.</p>
                 <p className="text-gray-500 mt-2 text-sm font-medium">
-                  Intentá buscar con otras palabras o explorá una categoría superior.
+                  Intentá buscar con otras palabras o explorá otra categoría.
                 </p>
                 <Link
                   href="/"
@@ -381,7 +385,13 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 md:gap-5">
+                <div
+                  className={
+                    showScopedSidebar
+                      ? 'grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 md:gap-5'
+                      : 'grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-6'
+                  }
+                >
                   {products.map((product: any) => (
                     <ProductCard key={product.id} product={product} />
                   ))}

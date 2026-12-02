@@ -3,7 +3,12 @@
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, useEffect, useMemo } from 'react';
-import { CategoryNode, ListingType, filterTreeByStoreType } from '../lib/categoryTree';
+import {
+  CategoryNode,
+  ListingType,
+  filterTreeByStoreType,
+  findCategoryPath,
+} from '../lib/categoryTree';
 
 export default function StorefrontFilters({ categories }: { categories: CategoryNode[] }) {
   const router = useRouter();
@@ -27,7 +32,6 @@ export default function StorefrontFilters({ categories }: { categories: Category
   const [sortOrder, setSortOrder] = useState(urlSort);
   const [showFilters, setShowFilters] = useState(false);
 
-  // Sincronización externa cuando el usuario hace clic en breadcrumbs, pestañas de tipo o píldoras
   useEffect(() => {
     setSearchTerm(urlSearch);
     setSelectedCategoryId(urlCategoryId);
@@ -81,6 +85,30 @@ export default function StorefrontFilters({ categories }: { categories: Category
     [categories, urlType]
   );
 
+  // Descomposición limpia de la ruta seleccionada para selectores en cascada (Nivel 1 -> 2 -> 3)
+  const selectedTrail = useMemo(
+    () => (selectedCategoryId ? findCategoryPath(categories, selectedCategoryId) : []),
+    [categories, selectedCategoryId]
+  );
+
+  const selectedLevel1Id = selectedTrail[0]?.id || '';
+  const selectedLevel2Id = selectedTrail[1]?.id || '';
+  const selectedLevel3Id = selectedTrail[2]?.id || '';
+
+  const level1Node = useMemo(
+    () => visibleRoots.find((r) => r.id === selectedLevel1Id) || selectedTrail[0] || null,
+    [visibleRoots, selectedLevel1Id, selectedTrail]
+  );
+
+  const level2Options = useMemo(() => level1Node?.children || [], [level1Node]);
+
+  const level2Node = useMemo(
+    () => level2Options.find((s) => s.id === selectedLevel2Id) || selectedTrail[1] || null,
+    [level2Options, selectedLevel2Id, selectedTrail]
+  );
+
+  const level3Options = useMemo(() => level2Node?.children || [], [level2Node]);
+
   const activeFiltersCount = [
     selectedCategoryId,
     minPrice,
@@ -91,7 +119,7 @@ export default function StorefrontFilters({ categories }: { categories: Category
   ].filter(Boolean).length;
 
   return (
-    <div className="bg-[#1a237e] border-b border-[#121858] sticky top-0 z-40 shadow-lg">
+    <div className="bg-[#1a237e] border-b border-[#121858] sticky top-14 z-40 shadow-lg">
       <div className="container mx-auto px-4 py-3">
         {/* LÍNEA PRINCIPAL COMPACTA */}
         <div className="flex items-center gap-2 md:gap-3 w-full max-w-5xl mx-auto">
@@ -138,136 +166,157 @@ export default function StorefrontFilters({ categories }: { categories: Category
           </button>
         </div>
 
-        {/* ÁREA DE FILTROS DESPLEGABLE (Combinables sin resetear entre sí) */}
+        {/* ÁREA DE FILTROS DESPLEGABLE CON SELECTORES EN CASCADA (Task 63A.1) */}
         <div
-          className={`transition-all duration-300 ease-in-out overflow-hidden max-w-5xl mx-auto flex flex-wrap items-center gap-3 text-sm font-bold ${
-            showFilters ? 'max-h-[420px] opacity-100 pt-4 pb-1' : 'max-h-0 opacity-0 m-0'
+          className={`transition-all duration-300 ease-in-out overflow-hidden max-w-5xl mx-auto ${
+            showFilters ? 'max-h-[540px] opacity-100 pt-4 pb-1' : 'max-h-0 opacity-0 m-0'
           }`}
         >
-          <select
-            value={selectedCategoryId}
-            onChange={(e) => setSelectedCategoryId(e.target.value)}
-            aria-label="Filtrar por categoría"
-            className="w-full md:w-auto max-w-full bg-white/10 text-white border-none rounded-xl px-4 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors focus:ring-2 focus:ring-white/50"
-          >
-            <option value="" className="text-gray-900 bg-white font-bold">
-              Todas las Categorías
-            </option>
-            {visibleRoots.map((root) => (
-              <optgroup
-                key={root.id}
-                label={root.name}
-                className="text-[#1a237e] bg-slate-50 font-black"
-              >
-                <option value={root.id} className="font-black text-[#1a237e] bg-white">
-                  Todo en {root.name}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 text-sm font-bold">
+            {/* Selector 1: Categoría Principal (solo Nivel 1, máx 9-10 opciones limpias) */}
+            <select
+              value={selectedLevel1Id}
+              onChange={(e) => setSelectedCategoryId(e.target.value)}
+              aria-label="Categoría principal"
+              className="w-full bg-white/10 text-white border border-white/15 rounded-xl px-3.5 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors"
+            >
+              <option value="" className="text-gray-900 bg-white font-bold">
+                Categoría: Todas
+              </option>
+              {visibleRoots.map((root) => (
+                <option key={root.id} value={root.id} className="text-gray-900 bg-white font-semibold">
+                  {root.name}
                 </option>
-                {root.children?.map((sub) => (
-                  <option key={sub.id} value={sub.id} className="font-bold text-gray-900 bg-white">
-                    └ {sub.name}
+              ))}
+            </select>
+
+            {/* Selector 2: Subcategoría (aparece dinámicamente tras elegir Nivel 1) */}
+            {selectedLevel1Id && level2Options.length > 0 && (
+              <select
+                value={selectedLevel2Id}
+                onChange={(e) => setSelectedCategoryId(e.target.value || selectedLevel1Id)}
+                aria-label="Subcategoría"
+                className="w-full bg-white/15 text-white border border-white/25 rounded-xl px-3.5 py-2.5 hover:bg-white/25 cursor-pointer outline-none transition-colors"
+              >
+                <option value="" className="text-gray-900 bg-white font-bold">
+                  Subcategoría: Todas en {level1Node?.name}
+                </option>
+                {level2Options.map((sub) => (
+                  <option key={sub.id} value={sub.id} className="text-gray-900 bg-white font-semibold">
+                    {sub.name}
                   </option>
                 ))}
-                {root.children?.flatMap((sub) =>
-                  (sub.children || []).map((leaf) => (
-                    <option
-                      key={leaf.id}
-                      value={leaf.id}
-                      className="font-medium text-gray-700 bg-white"
-                    >
-                      &nbsp;&nbsp;• {sub.name} › {leaf.name}
-                    </option>
-                  ))
-                )}
-              </optgroup>
-            ))}
-          </select>
+              </select>
+            )}
 
-          <select
-            value={condition}
-            onChange={(e) => setCondition(e.target.value)}
-            aria-label="Filtrar por condición"
-            className="w-full md:w-auto bg-white/10 text-white border-none rounded-xl px-4 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors"
-          >
-            <option value="" className="text-gray-900 bg-white font-bold">
-              Condición (Todas)
-            </option>
-            <option value="NUEVO" className="text-gray-800 bg-white">
-              Nuevo
-            </option>
-            <option value="USADO" className="text-gray-800 bg-white">
-              Usado
-            </option>
-          </select>
+            {/* Selector 3: Tipo Específico (aparece solo si la Subcategoría posee Nivel 3) */}
+            {selectedLevel2Id && level3Options.length > 0 && (
+              <select
+                value={selectedLevel3Id}
+                onChange={(e) => setSelectedCategoryId(e.target.value || selectedLevel2Id)}
+                aria-label="Tipo específico"
+                className="w-full bg-white/15 text-white border border-white/25 rounded-xl px-3.5 py-2.5 hover:bg-white/25 cursor-pointer outline-none transition-colors"
+              >
+                <option value="" className="text-gray-900 bg-white font-bold">
+                  Tipo: Todos en {level2Node?.name}
+                </option>
+                {level3Options.map((leaf) => (
+                  <option key={leaf.id} value={leaf.id} className="text-gray-900 bg-white font-semibold">
+                    {leaf.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
-          <select
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value)}
-            aria-label="Filtrar por moneda"
-            className="w-full md:w-auto bg-white/10 text-white border-none rounded-xl px-4 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors"
-          >
-            <option value="" className="text-gray-900 bg-white font-bold">
-              Moneda (Todas)
-            </option>
-            <option value="ARS" className="text-gray-800 bg-white">
-              Pesos (ARS $)
-            </option>
-            <option value="USD" className="text-gray-800 bg-white">
-              Dólares (U$S)
-            </option>
-          </select>
+            <select
+              value={condition}
+              onChange={(e) => setCondition(e.target.value)}
+              aria-label="Filtrar por condición"
+              className="w-full bg-white/10 text-white border border-white/15 rounded-xl px-3.5 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors"
+            >
+              <option value="" className="text-gray-900 bg-white font-bold">
+                Condición: Todas
+              </option>
+              <option value="NUEVO" className="text-gray-800 bg-white">
+                Nuevo
+              </option>
+              <option value="USADO" className="text-gray-800 bg-white">
+                Usado
+              </option>
+            </select>
 
-          <select
-            value={sortOrder}
-            onChange={(e) => setSortOrder(e.target.value)}
-            aria-label="Ordenar resultados"
-            className="w-full md:w-auto bg-white/10 text-white border-none rounded-xl px-4 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors"
-          >
-            <option value="newest" className="text-gray-900 bg-white font-bold">
-              Más Recientes
-            </option>
-            <option value="price_asc" className="text-gray-800 bg-white">
-              Menor Precio
-            </option>
-            <option value="price_desc" className="text-gray-800 bg-white">
-              Mayor Precio
-            </option>
-          </select>
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              aria-label="Filtrar por moneda"
+              className="w-full bg-white/10 text-white border border-white/15 rounded-xl px-3.5 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors"
+            >
+              <option value="" className="text-gray-900 bg-white font-bold">
+                Moneda: Todas
+              </option>
+              <option value="ARS" className="text-gray-800 bg-white">
+                Pesos (ARS $)
+              </option>
+              <option value="USD" className="text-gray-800 bg-white">
+                Dólares (U$S)
+              </option>
+            </select>
 
-          {/* Rango de Precios */}
-          <div className="w-full md:w-auto flex items-center justify-between gap-2 bg-white/10 rounded-xl px-4 py-2.5">
-            <span className="text-white/70 font-black">$</span>
-            <input
-              type="number"
-              placeholder="Mínimo"
-              value={minPrice}
-              onChange={(e) => setMinPrice(e.target.value)}
-              className="w-1/2 md:w-20 bg-transparent text-white text-sm outline-none placeholder-white/50 font-bold"
-            />
-            <span className="text-white/30 font-bold">-</span>
-            <input
-              type="number"
-              placeholder="Máximo"
-              value={maxPrice}
-              onChange={(e) => setMaxPrice(e.target.value)}
-              className="w-1/2 md:w-20 bg-transparent text-white text-sm outline-none placeholder-white/50 font-bold text-right md:text-left"
-            />
+            <select
+              value={sortOrder}
+              onChange={(e) => setSortOrder(e.target.value)}
+              aria-label="Ordenar resultados"
+              className="w-full bg-white/10 text-white border border-white/15 rounded-xl px-3.5 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors"
+            >
+              <option value="newest" className="text-gray-900 bg-white font-bold">
+                Orden: Más Recientes
+              </option>
+              <option value="price_asc" className="text-gray-800 bg-white">
+                Menor Precio
+              </option>
+              <option value="price_desc" className="text-gray-800 bg-white">
+                Mayor Precio
+              </option>
+            </select>
+
+            {/* Rango de Precios */}
+            <div className="w-full flex items-center justify-between gap-2 bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5">
+              <span className="text-white/70 font-black">$</span>
+              <input
+                type="number"
+                placeholder="Mínimo"
+                value={minPrice}
+                onChange={(e) => setMinPrice(e.target.value)}
+                className="w-1/2 bg-transparent text-white text-sm outline-none placeholder-white/50 font-bold"
+              />
+              <span className="text-white/30 font-bold">-</span>
+              <input
+                type="number"
+                placeholder="Máximo"
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                className="w-1/2 bg-transparent text-white text-sm outline-none placeholder-white/50 font-bold text-right"
+              />
+            </div>
           </div>
 
           {activeFiltersCount > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedCategoryId('');
-                setMinPrice('');
-                setMaxPrice('');
-                setCondition('');
-                setCurrency('');
-                setSortOrder('newest');
-              }}
-              className="w-full md:w-auto text-xs text-white/80 hover:text-white font-bold underline transition-colors pt-1 md:pt-0"
-            >
-              Limpiar Filtros
-            </button>
+            <div className="mt-3 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategoryId('');
+                  setMinPrice('');
+                  setMaxPrice('');
+                  setCondition('');
+                  setCurrency('');
+                  setSortOrder('newest');
+                }}
+                className="text-xs text-white/85 hover:text-white font-bold underline transition-colors"
+              >
+                Limpiar Filtros
+              </button>
+            </div>
           )}
         </div>
       </div>

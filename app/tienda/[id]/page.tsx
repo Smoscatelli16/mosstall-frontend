@@ -54,20 +54,42 @@ type StoreData = {
   products: any[];
 };
 
-const API_ORIGIN =
-  process.env.NEXT_PUBLIC_API_URL || 'https://mosstall-desa-production.up.railway.app/api';
+const resolveServerApiBase = (): string => {
+  const raw = (
+    process.env.NEXT_PUBLIC_API_URL || 'https://mosstall-desa-production.up.railway.app/api'
+  )
+    .trim()
+    .replace(/\/$/, '');
+  return raw.endsWith('/api') ? raw : `${raw}/api`;
+};
+
+const API_BASE_SERVER = resolveServerApiBase();
 
 async function getStoreData(storeIdentifier: string): Promise<StoreData | null> {
+  if (!storeIdentifier || storeIdentifier === 'undefined' || storeIdentifier === 'null') {
+    return null;
+  }
+
   try {
     const cleanId = encodeURIComponent(storeIdentifier.trim());
-    const url = `${API_ORIGIN.replace(/\/$/, '')}/stores/public/${cleanId}`;
-    const res = await fetch(url, { cache: 'no-store' });
+    const primaryRes = await fetch(`${API_BASE_SERVER}/stores/public/${cleanId}`, {
+      cache: 'no-store',
+    });
 
-    if (!res.ok) {
-      return null;
+    if (primaryRes.ok) {
+      return await primaryRes.json();
     }
 
-    return await res.json();
+    // Respaldo contra ruta legacy /stores/:id durante despliegues escalonados
+    const fallbackRes = await fetch(`${API_BASE_SERVER}/stores/${cleanId}`, {
+      cache: 'no-store',
+    });
+
+    if (fallbackRes.ok) {
+      return await fallbackRes.json();
+    }
+
+    return null;
   } catch (error) {
     console.error('[Next.js Server] Falla al cargar tienda pública:', error);
     return null;
@@ -112,9 +134,7 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
       <div className="min-h-screen bg-slate-50 flex items-center justify-center font-sans px-4">
         <div className="border border-slate-200 bg-white p-8 md:p-10 rounded-3xl text-center max-w-md shadow-sm">
           <span className="text-5xl block mb-4">🏪</span>
-          <h2 className="text-slate-900 font-black text-xl mb-2">
-            No encontramos esta tienda
-          </h2>
+          <h2 className="text-slate-900 font-black text-xl mb-2">No encontramos esta tienda</h2>
           <p className="text-slate-600 text-sm font-medium leading-relaxed">
             Es posible que el enlace haya cambiado o que el comercio no esté disponible en este
             momento.
@@ -133,23 +153,22 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
   const isService = store.type === 'SERVICE_PROFESSIONAL';
   const isDigital = store.type === 'DIGITAL_CREATOR';
   const isProduct = store.type === 'PRODUCT_STORE';
-  const profProfile = store.owner.professionalProfile;
+  const profProfile = store.owner?.professionalProfile;
 
   const ratingAvg = Number(
-    store.effectiveRatingAverage ?? store.ratingAverage ?? store.owner.ratingAverage ?? 0
+    store.effectiveRatingAverage ?? store.ratingAverage ?? store.owner?.ratingAverage ?? 0
   );
   const reviewsCount = Number(
-    store.effectiveTotalReviews ?? store.totalReviews ?? store.owner.totalReviews ?? 0
+    store.effectiveTotalReviews ?? store.totalReviews ?? store.owner?.totalReviews ?? 0
   );
   const salesCount = Number(store.effectiveTotalSales ?? store.totalSales ?? 0);
   const locationLabel = store.address
     ? `${store.address.city}, ${store.address.province}`
     : 'Misiones, Argentina';
-  const recentReviews = store.owner.reviewsReceived || [];
+  const recentReviews = store.owner?.reviewsReceived || [];
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
-      {/* Cabecera Institucional */}
       <div className="relative w-full h-44 md:h-56 overflow-hidden bg-gradient-to-r from-[#1a237e] via-[#1e3a8a] to-[#0f172a]">
         <div className="absolute -top-24 -right-24 w-80 h-80 bg-white/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -left-24 w-72 h-72 bg-blue-400/15 rounded-full blur-2xl pointer-events-none" />
@@ -163,7 +182,6 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
       </div>
 
       <div className="container mx-auto max-w-6xl px-4 relative z-10 -mt-20 md:-mt-24">
-        {/* Tarjeta Principal del Comercio */}
         <div className="bg-white rounded-3xl p-6 md:p-9 shadow-md border border-slate-200/80 mb-8">
           <div className="flex flex-col md:flex-row gap-6 md:gap-8 items-center md:items-start">
             <StoreAvatar
@@ -198,16 +216,18 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
                   {store.name}
                 </h1>
 
-                <Link
-                  href={`/profile/${store.owner.id}`}
-                  className="inline-flex items-center justify-center gap-2 bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-4 py-2 rounded-xl transition-colors text-xs font-bold text-slate-700 shrink-0"
-                >
-                  <span className="text-slate-400">Titular:</span>
-                  <span className="text-[#1a237e] font-black">
-                    {store.owner.name || 'Ver perfil'}
-                  </span>
-                  <span>→</span>
-                </Link>
+                {store.owner?.id && (
+                  <Link
+                    href={`/profile/${store.owner.id}`}
+                    className="inline-flex items-center justify-center gap-2 bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-4 py-2 rounded-xl transition-colors text-xs font-bold text-slate-700 shrink-0"
+                  >
+                    <span className="text-slate-400">Titular:</span>
+                    <span className="text-[#1a237e] font-black">
+                      {store.owner.name || 'Ver perfil'}
+                    </span>
+                    <span>→</span>
+                  </Link>
+                )}
               </div>
 
               {store.description && (
@@ -216,7 +236,6 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
                 </p>
               )}
 
-              {/* Indicadores de Confianza y Reputación */}
               <div className="grid grid-cols-3 gap-3 sm:max-w-lg mt-6 pt-5 border-t border-slate-100">
                 <div className="bg-slate-50 rounded-2xl p-3 text-center border border-slate-100">
                   <span className="text-lg sm:text-xl font-black text-slate-900 block">
@@ -251,10 +270,8 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
           </div>
         </div>
 
-        {/* Layout de Vidriera: Sidebar de Confianza + Catálogo */}
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 items-start">
           <aside className="lg:col-span-1 space-y-6">
-            {/* Respaldo profesional si corresponde */}
             {isService && profProfile && (
               <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-3">
                 <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-3">
@@ -295,7 +312,6 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
               </div>
             )}
 
-            {/* Garantía Mission Vende */}
             <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-3">
               <div className="flex items-center gap-2 text-[#1a237e] font-black text-sm">
                 <span>🛡️</span>
@@ -310,7 +326,6 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
               </p>
             </div>
 
-            {/* Últimas opiniones */}
             {recentReviews.length > 0 && (
               <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-4">
                 <h2 className="text-sm font-black text-slate-900 uppercase tracking-wider">
@@ -332,7 +347,7 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
                       </div>
                       {rev.comment && (
                         <p className="text-xs text-slate-600 italic line-clamp-3">
-                          "{rev.comment}"
+                          &quot;{rev.comment}&quot;
                         </p>
                       )}
                     </div>
@@ -342,7 +357,6 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
             )}
           </aside>
 
-          {/* Catálogo con buscador y filtros */}
           <section className="lg:col-span-3 space-y-5">
             <div className="flex items-center justify-between">
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
