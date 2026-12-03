@@ -1,17 +1,18 @@
-// src/app/checkout/[productId]/MercadoPagoBrickView.tsx
+// app/checkout/[productId]/MercadoPagoBrickView.tsx
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { initMercadoPago, Payment } from '@mercadopago/sdk-react';
 import { DeliveryType, formatARS } from './types';
+import { API_BASE, authFetch, getAccessToken } from '../../../lib/authSession';
 
-const API_BASE = 'https://mosstall-desa-production.up.railway.app/api';
 const MP_PUBLIC_KEY = process.env.NEXT_PUBLIC_MP_PUBLIC_KEY || '';
 
 let mpInitialized = false;
 
 interface MercadoPagoBrickViewProps {
   productId: string;
+  quantity: number;
   amount: number;
   deliveryType: DeliveryType;
   addressId?: string;
@@ -23,8 +24,12 @@ interface MercadoPagoBrickViewProps {
   onPaymentError: (message: string) => void;
 }
 
+const buildIdempotencyKey = (productId: string, quantity: number) =>
+  `mv_${productId}_q${quantity}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
 export default function MercadoPagoBrickView({
   productId,
+  quantity,
   amount,
   deliveryType,
   addressId,
@@ -34,9 +39,12 @@ export default function MercadoPagoBrickView({
 }: MercadoPagoBrickViewProps) {
   const [sdkReady, setSdkReady] = useState(false);
   const [brickLoading, setBrickLoading] = useState(true);
-  const idempotencyKeyRef = useRef<string>(
-    `mv_${productId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-  );
+  const idempotencyKeyRef = useRef<string>(buildIdempotencyKey(productId, quantity));
+
+  // Regenera clave de idempotencia ante cambios de cantidad, monto o entrega
+  useEffect(() => {
+    idempotencyKeyRef.current = buildIdempotencyKey(productId, quantity);
+  }, [productId, quantity, amount, deliveryType, addressId]);
 
   useEffect(() => {
     if (!MP_PUBLIC_KEY) {
@@ -85,8 +93,7 @@ export default function MercadoPagoBrickView({
   );
 
   const handleBrickSubmit = async (param: { formData?: any }) => {
-    const token = localStorage.getItem('token');
-    if (!token) {
+    if (!getAccessToken()) {
       onPaymentError('Tu sesión expiró. Iniciá sesión nuevamente para completar el pago.');
       return;
     }
@@ -94,27 +101,29 @@ export default function MercadoPagoBrickView({
     const brickFormData = param?.formData || param;
 
     try {
-      const res = await fetch(`${API_BASE}/payments/mp/process-brick`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+      const res = await authFetch(
+        `${API_BASE}/payments/mp/process-brick`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            productId,
+            quantity,
+            deliveryType: deliveryType === 'SHIPPING' ? 'DELIVERY' : 'PICKUP',
+            addressId,
+            idempotencyKey: idempotencyKeyRef.current,
+            brickFormData,
+          }),
         },
-        body: JSON.stringify({
-          productId,
-          deliveryType: deliveryType === 'SHIPPING' ? 'DELIVERY' : 'PICKUP',
-          addressId,
-          idempotencyKey: idempotencyKeyRef.current,
-          brickFormData,
-        }),
-      });
+        { redirectOnAuthFailure: false }
+      );
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        idempotencyKeyRef.current = `mv_${productId}_${Date.now()}_${Math.random()
-          .toString(36)
-          .slice(2, 8)}`;
+        idempotencyKeyRef.current = buildIdempotencyKey(productId, quantity);
         throw new Error(
           data.message ||
             data.mpStatusDetail ||
@@ -151,8 +160,9 @@ export default function MercadoPagoBrickView({
             Pago Seguro con Tarjeta o Dinero en Cuenta
           </h3>
           <p className="text-[11px] text-slate-500">
-            Monto total: ${formatARS(amount)} · Procesado con Mercado Pago sin salir de Mission
-            Vende
+            Monto total: ${formatARS(amount)}
+            {quantity > 1 ? ` (${quantity} unidades)` : ''} · Procesado con Mercado Pago sin salir
+            de Mission Vende
           </p>
         </div>
         <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-blue-50 text-[#1a237e] border border-blue-100 shrink-0">
@@ -169,7 +179,7 @@ export default function MercadoPagoBrickView({
       {sdkReady && (
         <div className={brickLoading ? 'opacity-0 h-0 overflow-hidden' : 'opacity-100'}>
           <Payment
-            key={`${productId}-${amount.toFixed(2)}`}
+            key={`${productId}-q${quantity}-${amount.toFixed(2)}`}
             initialization={initialization}
             customization={customization}
             onReady={() => setBrickLoading(false)}

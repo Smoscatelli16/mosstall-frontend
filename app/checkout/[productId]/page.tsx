@@ -1,8 +1,8 @@
 // app/checkout/[productId]/page.tsx
 "use client";
 
-import { useState, useEffect, useCallback } from 'react';
-import { useRouter, useParams } from 'next/navigation';
+import { Suspense, useState, useEffect, useCallback } from 'react';
+import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   BindTransferData,
@@ -12,6 +12,8 @@ import {
   DeliveryType,
   PaymentGateway,
   calculateLocalBreakdown,
+  clampOrderQuantity,
+  round2,
 } from './types';
 import { useCheckoutTelemetry } from './useCheckoutTelemetry';
 import TransferQrView from './TransferQrView';
@@ -40,14 +42,17 @@ type ClassifiedRedirectInfo = {
   whatsAppUrl: string | null;
 };
 
-export default function CheckoutPage() {
+function CheckoutPageContent() {
   const router = useRouter();
   const params = useParams();
+  const searchParams = useSearchParams();
   const genericId = params?.productId as string;
+  const rawQueryQty = searchParams.get('quantity');
 
   const [checkoutData, setCheckoutData] = useState<CheckoutData | null>(null);
   const [classifiedInfo, setClassifiedInfo] = useState<ClassifiedRedirectInfo | null>(null);
   const [productDeliveryMode, setProductDeliveryMode] = useState<DeliveryMode>('BOTH');
+  const [quantity, setQuantity] = useState<number>(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,20 +89,27 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (!genericId) return;
 
+    const controller = new AbortController();
+
     const fetchCheckoutData = async () => {
       const token = getAccessToken();
 
       if (token) {
         const me = await fetchCurrentUserProfile(false);
         if (me && me.isProfileComplete === false) {
-          router.replace(`/onboarding/profile?next=${encodeURIComponent(`/checkout/${genericId}`)}`);
+          const nextPath = rawQueryQty
+            ? `/checkout/${genericId}?quantity=${encodeURIComponent(rawQueryQty)}`
+            : `/checkout/${genericId}`;
+          router.replace(`/onboarding/profile?next=${encodeURIComponent(nextPath)}`);
           return;
         }
       }
 
       try {
         let currentData: CheckoutData | null = null;
-        const prodRes = await fetch(`${API_BASE}/products/${genericId}`);
+        const prodRes = await fetch(`${API_BASE}/products/${encodeURIComponent(genericId)}`, {
+          signal: controller.signal,
+        });
 
         if (prodRes.ok) {
           const product = await prodRes.json();
@@ -112,7 +124,6 @@ export default function CheckoutPage() {
               (product.mileage !== null && product.mileage !== undefined)
           );
 
-          // Bloqueo preventivo para Modo Clasificados (Task 63B.1)
           const classified = isClassifiedListing({
             type: product.type,
             price: product.price,
@@ -148,6 +159,11 @@ export default function CheckoutPage() {
           setProductDeliveryMode(mode);
           setDeliveryType(mode === 'DELIVERY_ONLY' ? 'SHIPPING' : 'PICKUP');
 
+          const isPhysical = product.type === 'PRODUCTO';
+          const maxQty = isPhysical ? clampOrderQuantity(product.stock, product.stock) : 1;
+          const initialQty = isPhysical ? clampOrderQuantity(rawQueryQty, maxQty) : 1;
+          setQuantity(initialQty);
+
           const mpConnected = currency === 'ARS' && Boolean(product.store?.isMpConnected);
           currentData = {
             type: 'PRODUCT',
@@ -155,10 +171,11 @@ export default function CheckoutPage() {
             title: product.title,
             price: product.price,
             currency,
-            image: product.images[0],
+            image: product.images?.[0],
             sellerName: product.store?.name || product.creator?.name || 'Tienda Oficial',
             storeId: product.storeId,
             isMpConnected: mpConnected,
+            maxQuantity: maxQty,
           };
           setCheckoutData(currentData);
           setIsMpSplitEnabled(mpConnected);
@@ -166,13 +183,14 @@ export default function CheckoutPage() {
             setGateway('BIND');
           }
         } else if (token) {
-          const txRes = await authFetch(`${API_BASE}/transactions/${genericId}`);
+          const txRes = await authFetch(`${API_BASE}/transactions/${encodeURIComponent(genericId)}`);
           if (txRes.ok) {
             const tx = await txRes.json();
             if (tx.state !== 'PENDING') {
               throw new Error('Esta transacción ya no está pendiente de pago.');
             }
 
+            setQuantity(1);
             currentData = {
               type: 'TRANSACTION',
               id: tx.id,
@@ -182,6 +200,7 @@ export default function CheckoutPage() {
               sellerName: 'Acuerdo Privado',
               storeId: tx.product?.storeId,
               isMpConnected: false,
+              maxQuantity: 1,
             };
             setCheckoutData(currentData);
             setIsMpSplitEnabled(false);
@@ -193,14 +212,17 @@ export default function CheckoutPage() {
           throw new Error('No se pudo cargar la información de pago. Verifica el enlace.');
         }
       } catch (err: any) {
-        setError(err.message);
+        if (err?.name !== 'AbortError') {
+          setError(err.message);
+        }
       } finally {
         setLoading(false);
       }
     };
 
     void fetchCheckoutData();
-  }, [genericId, router]);
+    return () => controller.abort();
+  }, [genericId, rawQueryQty, router]);
 
   const handleDeliveryTypeChange = (nextType: DeliveryType) => {
     if (productDeliveryMode === 'DELIVERY_ONLY' && nextType !== 'SHIPPING') {
@@ -209,7 +231,18 @@ export default function CheckoutPage() {
     if (productDeliveryMode === 'PICKUP_ONLY' && nextType !== 'PICKUP') {
       return;
     }
+    setServerBreakdown(null);
     setDeliveryType(nextType);
+  };
+
+  const maxQuantity = checkoutData?.maxQuantity || 1;
+  const safeQuantity = clampOrderQuantity(quantity, maxQuantity);
+
+  const handleQuantityChange = (nextQty: number) => {
+    const clamped = clampOrderQuantity(nextQty, maxQuantity);
+    setError(null);
+    setServerBreakdown(null);
+    setQuantity(clamped);
   };
 
   const isUsdCheckout = checkoutData?.currency === 'USD';
@@ -218,6 +251,7 @@ export default function CheckoutPage() {
     if (!checkoutData || checkoutData.type !== 'PRODUCT' || isUsdCheckout) return;
     if (!getAccessToken()) return;
 
+    const controller = new AbortController();
     const currentShipping = deliveryType === 'SHIPPING' ? shippingCost : 0;
 
     const syncQuote = async () => {
@@ -227,8 +261,10 @@ export default function CheckoutPage() {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
             body: JSON.stringify({
               productId: checkoutData.id,
+              quantity: safeQuantity,
               shippingCost: currentShipping,
               applyGatewaySurcharge: gateway === 'MERCADO_PAGO',
             }),
@@ -237,6 +273,8 @@ export default function CheckoutPage() {
         );
         if (!res.ok) return;
         const data = await res.json();
+        if (controller.signal.aborted) return;
+
         if (typeof data.isMpSplitEnabled === 'boolean') {
           setIsMpSplitEnabled(data.isMpSplitEnabled);
           if (!data.isMpSplitEnabled) {
@@ -252,7 +290,8 @@ export default function CheckoutPage() {
     };
 
     void syncQuote();
-  }, [checkoutData, deliveryType, shippingCost, gateway, isUsdCheckout]);
+    return () => controller.abort();
+  }, [checkoutData, safeQuantity, deliveryType, shippingCost, gateway, isUsdCheckout]);
 
   const handleQuoteReady = useCallback(
     (payload: {
@@ -262,6 +301,7 @@ export default function CheckoutPage() {
       shippingCost: number;
       distanceKm: number | null;
     }) => {
+      setServerBreakdown(null);
       setSelectedAddressId(payload.addressId);
       setShippingAddress(payload.addressLabel);
       setCoordinates(payload.coordinates);
@@ -278,6 +318,7 @@ export default function CheckoutPage() {
   );
 
   const handleQuoteReset = useCallback(() => {
+    setServerBreakdown(null);
     setSelectedAddressId(null);
     setShippingAddress('');
     setCoordinates(null);
@@ -290,6 +331,7 @@ export default function CheckoutPage() {
       return;
     }
     setError(null);
+    setServerBreakdown(null);
     setGateway(newGateway);
     trackPaymentMethodSelected(newGateway);
   };
@@ -302,10 +344,11 @@ export default function CheckoutPage() {
   };
 
   const activeShippingCost = deliveryType === 'SHIPPING' ? shippingCost : 0;
+  const localSubtotal = round2((checkoutData?.price || 0) * safeQuantity);
   const breakdown: CheckoutBreakdown =
     serverBreakdown ||
     calculateLocalBreakdown(
-      checkoutData?.price || 0,
+      localSubtotal,
       activeShippingCost,
       gateway === 'MERCADO_PAGO' && !isUsdCheckout
     );
@@ -351,7 +394,7 @@ export default function CheckoutPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...(checkoutData?.type === 'PRODUCT'
-            ? { productId: checkoutData.id }
+            ? { productId: checkoutData.id, quantity: safeQuantity }
             : { transactionId: checkoutData?.id }),
           paymentGateway: 'BIND',
           deliveryType: 'PICKUP',
@@ -396,7 +439,7 @@ export default function CheckoutPage() {
 
     const requestBody = {
       ...(checkoutData?.type === 'PRODUCT'
-        ? { productId: checkoutData.id }
+        ? { productId: checkoutData.id, quantity: safeQuantity }
         : { transactionId: checkoutData?.id }),
       paymentGateway: gateway,
       deliveryType,
@@ -444,7 +487,6 @@ export default function CheckoutPage() {
     );
   }
 
-  // Derivación preventiva para Modo Clasificados (Task 63B.1)
   if (classifiedInfo) {
     return (
       <main className="min-h-[calc(100vh-56px)] bg-slate-50 text-slate-900 py-8 px-4 font-sans flex items-center justify-center">
@@ -534,7 +576,9 @@ export default function CheckoutPage() {
               <span className="inline-block text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md mb-1">
                 Publicación en Dólares (USD)
               </span>
-              <h1 className="text-lg font-black text-slate-900 truncate">{checkoutData.title}</h1>
+              <h1 className="text-lg font-black text-slate-900 truncate">
+                {safeQuantity > 1 ? `${safeQuantity}x ${checkoutData.title}` : checkoutData.title}
+              </h1>
               <p className="text-xs text-slate-500 font-semibold">
                 Vendedor: {checkoutData.sellerName}
               </p>
@@ -543,10 +587,10 @@ export default function CheckoutPage() {
 
           <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 flex items-center justify-between">
             <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Precio publicado
+              {safeQuantity > 1 ? `Total (${safeQuantity} u.)` : 'Precio publicado'}
             </span>
             <span className="text-2xl font-black text-[#1a237e]">
-              {formatProductPrice(checkoutData.price, 'USD')}
+              {formatProductPrice(localSubtotal, 'USD')}
             </span>
           </div>
 
@@ -604,6 +648,7 @@ export default function CheckoutPage() {
               : 'Mercado Pago está validando el pago. Te avisaremos apenas se acredite.'}
           </p>
           <button
+            type="button"
             onClick={() =>
               router.push(
                 brickSuccessState.transactionId
@@ -763,6 +808,7 @@ export default function CheckoutPage() {
               {showInlineBrick && (
                 <MercadoPagoBrickView
                   productId={checkoutData.id}
+                  quantity={safeQuantity}
                   amount={breakdown.buyerTotal}
                   deliveryType={deliveryType}
                   addressId={selectedAddressId || undefined}
@@ -774,6 +820,9 @@ export default function CheckoutPage() {
 
             <OrderSummaryCard
               checkoutData={checkoutData}
+              quantity={safeQuantity}
+              maxQuantity={maxQuantity}
+              onQuantityChange={handleQuantityChange}
               deliveryType={deliveryType}
               gateway={gateway}
               breakdown={breakdown}
@@ -785,5 +834,19 @@ export default function CheckoutPage() {
         )}
       </div>
     </main>
+  );
+}
+
+export default function CheckoutPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-[calc(100vh-56px)] bg-slate-50 flex items-center justify-center">
+          <p className="text-[#1a237e] font-bold animate-pulse">Cargando Checkout Seguro...</p>
+        </div>
+      }
+    >
+      <CheckoutPageContent />
+    </Suspense>
   );
 }

@@ -1,10 +1,13 @@
-// src/app/checkout/[productId]/OrderSummaryCard.tsx
+// app/checkout/[productId]/OrderSummaryCard.tsx
 "use client";
 
 import { CheckoutBreakdown, CheckoutData, DeliveryType, PaymentGateway, formatARS } from './types';
 
 interface OrderSummaryCardProps {
   checkoutData: CheckoutData;
+  quantity: number;
+  maxQuantity: number;
+  onQuantityChange?: (nextQty: number) => void;
   deliveryType: DeliveryType;
   gateway: PaymentGateway;
   breakdown: CheckoutBreakdown;
@@ -15,6 +18,9 @@ interface OrderSummaryCardProps {
 
 export default function OrderSummaryCard({
   checkoutData,
+  quantity,
+  maxQuantity,
+  onQuantityChange,
   deliveryType,
   gateway,
   breakdown,
@@ -22,6 +28,9 @@ export default function OrderSummaryCard({
   isProcessing,
   onConfirmOrder,
 }: OrderSummaryCardProps) {
+  const canAdjustQuantity =
+    checkoutData.type === 'PRODUCT' && maxQuantity > 1 && typeof onQuantityChange === 'function';
+
   return (
     <div className="lg:col-span-5">
       <div className="bg-white rounded-2xl p-4 md:p-5 border border-slate-200 shadow-sm sticky top-20">
@@ -35,6 +44,8 @@ export default function OrderSummaryCard({
               <img
                 src={checkoutData.image}
                 alt={checkoutData.title}
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -58,11 +69,50 @@ export default function OrderSummaryCard({
           </div>
         </div>
 
-        {/* Desglose Financiero Oficial (Brief #060) */}
+        {/* Control compacto de unidades en Checkout (Task 64B.2) */}
+        {canAdjustQuantity && (
+          <div className="mb-4 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-black text-slate-800">Unidades</p>
+              <p className="text-[10px] text-slate-500 font-semibold">
+                ${formatARS(checkoutData.price)} c/u · Máx. {maxQuantity}
+              </p>
+            </div>
+            <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden shrink-0">
+              <button
+                type="button"
+                onClick={() => onQuantityChange(Math.max(1, quantity - 1))}
+                disabled={isProcessing || quantity <= 1}
+                aria-label="Restar unidad"
+                className="w-8 h-8 flex items-center justify-center text-sm font-black text-[#1a237e] hover:bg-indigo-50 disabled:opacity-35 disabled:cursor-not-allowed"
+              >
+                −
+              </button>
+              <span className="w-8 text-center text-xs font-black text-slate-900 select-none">
+                {quantity}
+              </span>
+              <button
+                type="button"
+                onClick={() => onQuantityChange(Math.min(maxQuantity, quantity + 1))}
+                disabled={isProcessing || quantity >= maxQuantity}
+                aria-label="Sumar unidad"
+                className="w-8 h-8 flex items-center justify-center text-sm font-black text-[#1a237e] hover:bg-indigo-50 disabled:opacity-35 disabled:cursor-not-allowed"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Desglose Financiero Oficial (Brief #060 + Cantidad #064B) */}
         <div className="space-y-2.5 mb-4 text-xs sm:text-sm border-t border-slate-100 pt-3.5">
-          <div className="flex justify-between text-slate-700">
-            <span>Subtotal (Producto)</span>
-            <span className="font-semibold">${formatARS(breakdown.productPrice)}</span>
+          <div className="flex justify-between text-slate-700 gap-2">
+            <span>
+              {quantity > 1
+                ? `Subtotal (${quantity} u. × $${formatARS(checkoutData.price)})`
+                : 'Subtotal (Producto)'}
+            </span>
+            <span className="font-semibold shrink-0">${formatARS(breakdown.productPrice)}</span>
           </div>
 
           <div className="flex justify-between text-slate-700">
@@ -111,6 +161,7 @@ export default function OrderSummaryCard({
           </div>
         ) : (
           <button
+            type="button"
             onClick={onConfirmOrder}
             disabled={isProcessing || (deliveryType === 'SHIPPING' && breakdown.shippingCost === 0)}
             className="w-full bg-[#1a237e] hover:bg-[#121858] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-black py-3 rounded-xl text-base shadow-md shadow-[#1a237e]/20 disabled:shadow-none transition-all active:scale-[0.98]"

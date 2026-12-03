@@ -25,6 +25,8 @@ import { API_BASE, authFetch, getAccessToken, getStoredUser } from '../../../lib
 
 type PendingPurchaseAction = 'PURCHASE' | 'CONTACT' | null;
 
+const MAX_QUANTITY_PER_ORDER = 20;
+
 const getCurrentUserIdSafe = (): string | null => {
   if (typeof window === 'undefined') return null;
   const stored = getStoredUser();
@@ -101,6 +103,7 @@ const getDeliveryCopy = (
 export default function ProductDetailClient({ initialProduct, productId }: ProductDetailClientProps) {
   const router = useRouter();
   const reviewsSectionRef = useRef<HTMLDivElement>(null);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [product, setProduct] = useState<Product | null>(initialProduct);
   const [loading, setLoading] = useState(!initialProduct);
@@ -109,6 +112,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   const [selectedImage, setSelectedImage] = useState<string | null>(
     initialProduct?.images && initialProduct.images.length > 0 ? initialProduct.images[0] : null
   );
+  const [quantity, setQuantity] = useState<number>(1);
 
   const [purchaseMessage, setPurchaseMessage] = useState('');
   const [isPurchasing, setIsPurchasing] = useState(false);
@@ -118,9 +122,20 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   useProductTelemetry(productId, product);
 
   useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     setCurrentUserId(getCurrentUserIdSafe());
+    setQuantity(1);
 
     if (initialProduct || !productId) return;
+
+    const controller = new AbortController();
 
     const fetchAndSetProduct = async () => {
       try {
@@ -128,7 +143,9 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
         setError(null);
         setPurchaseMessage('');
 
-        const response = await fetch(`${API_BASE}/products/${encodeURIComponent(productId)}`);
+        const response = await fetch(`${API_BASE}/products/${encodeURIComponent(productId)}`, {
+          signal: controller.signal,
+        });
 
         if (!response.ok) {
           const data = await response.json().catch(() => ({}));
@@ -142,18 +159,29 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           setSelectedImage(data.images[0]);
         }
       } catch (err: any) {
-        setError(err.message);
+        if (err?.name !== 'AbortError') {
+          setError(err.message);
+        }
       } finally {
         setLoading(false);
       }
     };
 
     void fetchAndSetProduct();
+    return () => controller.abort();
   }, [productId, initialProduct]);
 
   const scrollToReviews = () => {
     reviewsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  const maxOrderQuantity = product
+    ? product.type === 'PRODUCTO'
+      ? Math.max(1, Math.min(Number(product.stock) || 1, MAX_QUANTITY_PER_ORDER))
+      : 1
+    : 1;
+
+  const safeQuantity = Math.max(1, Math.min(quantity, maxOrderQuantity));
 
   const requestPurchase = () => {
     if (isPurchasing || isRedirecting) return;
@@ -169,7 +197,11 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     setPendingAction(null);
     setIsRedirecting(true);
     setPurchaseMessage('Abriendo checkout...');
-    router.push(`/checkout/${productId}`);
+    const targetUrl =
+      safeQuantity > 1
+        ? `/checkout/${encodeURIComponent(productId)}?quantity=${safeQuantity}`
+        : `/checkout/${encodeURIComponent(productId)}`;
+    router.push(targetUrl);
   };
 
   const requestContact = () => {
@@ -204,7 +236,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
       if (response.ok) {
         setPurchaseMessage('✅ ¡Solicitud enviada con éxito! Redirigiendo a tu panel...');
         setIsRedirecting(true);
-        setTimeout(() => router.push('/dashboard'), 1500);
+        redirectTimerRef.current = setTimeout(() => router.push('/dashboard'), 1500);
       } else {
         setPurchaseMessage(`Error: ${data.error || 'Error al contratar.'}`);
         setIsPurchasing(false);
@@ -270,6 +302,16 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     (product.type === 'PRODUCTO' || product.type === 'INFOPRODUCTO') &&
     product.price > 0;
   const isOwner = currentUserId === product.store?.owner?.id;
+  const showQuantitySelector =
+    !isOwner &&
+    product.status === 'DISPONIBLE' &&
+    isPhysicalProduct &&
+    canBuyDirectly &&
+    maxOrderQuantity > 1;
+
+  const subtotalForModal = showPrice
+    ? formatProductPrice(product.price * safeQuantity, productCurrency)
+    : priceDisplay;
 
   const visibleStoreName = product.store?.name || product.store?.owner?.name || 'Tienda Oficial';
   const storeLogoUrl = product.store?.logoUrl;
@@ -355,14 +397,11 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
             <div className="bg-white p-5 lg:p-7 rounded-2xl shadow-sm border border-slate-200">
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-semibold mb-2.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  {/* Condición física claramente visible en la ficha (Task 64.3) */}
                   <span
                     className={`px-2.5 py-0.5 rounded-md text-[11px] font-black border ${
                       product.condition === 'NUEVO'
                         ? 'bg-indigo-50 text-[#1a237e] border-indigo-200'
-                        : product.condition === 'USADO'
-                          ? 'bg-slate-100 text-slate-700 border-slate-200'
-                          : 'bg-slate-100 text-slate-700 border-slate-200'
+                        : 'bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
                     {conditionLabel}
@@ -480,6 +519,54 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 )}
               </div>
 
+              {/* Selector de Cantidad (Task 64B.2 — solo productos físicos comprables con stock > 1) */}
+              {showQuantitySelector && (
+                <div className="mb-5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-black text-slate-900">Cantidad</p>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      Hasta {maxOrderQuantity} {maxOrderQuantity === 1 ? 'unidad' : 'unidades'} por
+                      compra
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <div className="inline-flex items-center bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+                      <button
+                        type="button"
+                        onClick={() => setQuantity((prev) => Math.max(1, prev - 1))}
+                        disabled={safeQuantity <= 1}
+                        aria-label="Disminuir cantidad"
+                        className="w-9 h-9 flex items-center justify-center text-base font-black text-[#1a237e] hover:bg-indigo-50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                      >
+                        −
+                      </button>
+                      <span className="w-10 text-center text-sm font-black text-slate-900 select-none">
+                        {safeQuantity}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setQuantity((prev) => Math.min(maxOrderQuantity, prev + 1))}
+                        disabled={safeQuantity >= maxOrderQuantity}
+                        aria-label="Aumentar cantidad"
+                        className="w-9 h-9 flex items-center justify-center text-base font-black text-[#1a237e] hover:bg-indigo-50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  {safeQuantity > 1 && showPrice && (
+                    <div className="w-full pt-2 border-t border-slate-200/80 flex items-center justify-between text-xs">
+                      <span className="text-slate-600 font-semibold">
+                        Subtotal ({safeQuantity} unidades)
+                      </span>
+                      <span className="font-black text-[#1a237e]">{subtotalForModal}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {hasSpecs && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 mb-5">
                   {product.brand && (
@@ -573,7 +660,9 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                           ? 'Redirigiendo...'
                           : isUsd
                             ? 'Acordar pago / Contactar al vendedor'
-                            : 'Comprar ahora'}
+                            : safeQuantity > 1
+                              ? `Comprar ${safeQuantity} unidades ahora`
+                              : 'Comprar ahora'}
                       </button>
                     ) : (
                       <button
@@ -747,9 +836,9 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
           confirmLabel={isUsd ? 'Continuar al acuerdo' : 'Confirmar'}
           cancelLabel="Cancelar"
           summary={{
-            title: product.title,
+            title: safeQuantity > 1 ? `${safeQuantity}x ${product.title}` : product.title,
             subtitle: `Vendido por ${visibleStoreName}`,
-            price: priceDisplay,
+            price: subtotalForModal,
             image: selectedImage,
           }}
           isLoading={isRedirecting}
