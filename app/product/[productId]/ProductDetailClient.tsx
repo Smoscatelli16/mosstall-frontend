@@ -21,16 +21,21 @@ import {
   buildWhatsAppDirectUrl,
   isClassifiedListing,
 } from '../../../lib/categoryTree';
+import { API_BASE, authFetch, getAccessToken, getStoredUser } from '../../../lib/authSession';
 
 type PendingPurchaseAction = 'PURCHASE' | 'CONTACT' | null;
 
-const getUserIdFromToken = () => {
+const getCurrentUserIdSafe = (): string | null => {
   if (typeof window === 'undefined') return null;
-  const token = localStorage.getItem('token');
+  const stored = getStoredUser();
+  if (stored?.id) return stored.id;
+  const token = getAccessToken();
   if (!token) return null;
   try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    return payload.userId;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const payload = JSON.parse(atob(parts[1]));
+    return payload.userId || null;
   } catch {
     return null;
   }
@@ -113,7 +118,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   useProductTelemetry(productId, product);
 
   useEffect(() => {
-    setCurrentUserId(getUserIdFromToken());
+    setCurrentUserId(getCurrentUserIdSafe());
 
     if (initialProduct || !productId) return;
 
@@ -123,12 +128,10 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
         setError(null);
         setPurchaseMessage('');
 
-        const response = await fetch(
-          `https://mosstall-desa-production.up.railway.app/api/products/${productId}`
-        );
+        const response = await fetch(`${API_BASE}/products/${encodeURIComponent(productId)}`);
 
         if (!response.ok) {
-          const data = await response.json();
+          const data = await response.json().catch(() => ({}));
           throw new Error(data.error || 'No se pudo encontrar el producto.');
         }
 
@@ -154,8 +157,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
 
   const requestPurchase = () => {
     if (isPurchasing || isRedirecting) return;
-    const token = localStorage.getItem('token');
-    if (!token) {
+    if (!getAccessToken()) {
       setPurchaseMessage('Error: Debes iniciar sesión para continuar.');
       return;
     }
@@ -171,8 +173,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   };
 
   const requestContact = () => {
-    const token = localStorage.getItem('token');
-    if (!token) {
+    if (!getAccessToken()) {
       setPurchaseMessage('Error: Debes iniciar sesión para contratar un servicio.');
       router.push('/login');
       return;
@@ -182,8 +183,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   };
 
   const executeContact = async () => {
-    const token = localStorage.getItem('token');
-    if (!token) {
+    if (!getAccessToken()) {
       setPendingAction(null);
       router.push('/login');
       return;
@@ -194,15 +194,12 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
     setPurchaseMessage('Enviando solicitud de trabajo...');
 
     try {
-      const response = await fetch(
-        'https://mosstall-desa-production.up.railway.app/api/transactions',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ productId }),
-        }
-      );
-      const data: TransactionResponse = await response.json();
+      const response = await authFetch(`${API_BASE}/transactions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId }),
+      });
+      const data: TransactionResponse = await response.json().catch(() => ({ id: '' }));
 
       if (response.ok) {
         setPurchaseMessage('✅ ¡Solicitud enviada con éxito! Redirigiendo a tu panel...');
@@ -212,8 +209,7 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
         setPurchaseMessage(`Error: ${data.error || 'Error al contratar.'}`);
         setIsPurchasing(false);
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
       setPurchaseMessage('Error de conexión.');
       setIsPurchasing(false);
     }
@@ -357,9 +353,21 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
 
           <div className="lg:col-span-6 space-y-4">
             <div className="bg-white p-5 lg:p-7 rounded-2xl shadow-sm border border-slate-200">
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-semibold mb-2">
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-semibold mb-2.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span>{conditionLabel}</span>
+                  {/* Condición física claramente visible en la ficha (Task 64.3) */}
+                  <span
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-black border ${
+                      product.condition === 'NUEVO'
+                        ? 'bg-indigo-50 text-[#1a237e] border-indigo-200'
+                        : product.condition === 'USADO'
+                          ? 'bg-slate-100 text-slate-700 border-slate-200'
+                          : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {conditionLabel}
+                  </span>
+
                   {!isClassified && (soldCount > 0 || storeTotalSales > 0) && (
                     <>
                       <span className="text-slate-300">|</span>
@@ -427,7 +435,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                   )}
                 </div>
 
-                {/* Sello de Fideicomiso: oculto en Modo Clasificados (Task 63B.1) */}
                 {!isClassified && !isUsd && showPrice && (
                   <p className="text-xs text-emerald-700 font-bold mt-1.5 flex items-center gap-1.5">
                     <span>🛡️</span>
@@ -436,7 +443,6 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                 )}
               </div>
 
-              {/* Bloque Logístico / Ubicación */}
               <div className="space-y-2.5 mb-5">
                 {isClassified ? (
                   <div className="flex items-start gap-2.5 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
@@ -607,7 +613,9 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <Link
-                          href={storeId ? `/tienda/${storeId}` : `/profile/${product.store?.owner?.id}`}
+                          href={
+                            storeId ? `/tienda/${storeId}` : `/profile/${product.store?.owner?.id}`
+                          }
                           className="text-slate-900 font-black text-sm sm:text-base hover:text-[#1a237e] transition-colors truncate"
                         >
                           {visibleStoreName}

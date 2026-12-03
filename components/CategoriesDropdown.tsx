@@ -19,6 +19,8 @@ export default function CategoriesDropdown({
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!isOpen) return;
+
     const handleOutsideClick = (event: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
@@ -27,13 +29,16 @@ export default function CategoriesDropdown({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setIsOpen(false);
     };
+
     document.addEventListener('mousedown', handleOutsideClick);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleOutsideClick);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [isOpen]);
+
+  if (!categories.length) return null;
 
   const activeRoot =
     categories.find((c) => c.id === hoveredRootId) || categories[0] || null;
@@ -58,6 +63,7 @@ export default function CategoriesDropdown({
           }
         }}
         aria-expanded={isOpen}
+        aria-haspopup="menu"
         className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
           isOpen || currentCategoryId
             ? 'bg-[#1a237e]/10 text-[#1a237e] border border-[#1a237e]/30'
@@ -65,13 +71,15 @@ export default function CategoriesDropdown({
         }`}
       >
         <span>Categorías</span>
-        <span className={`text-[10px] transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}>
+        <span
+          className={`text-[10px] transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}
+        >
           ▾
         </span>
       </button>
 
-      {isOpen && categories.length > 0 && (
-        <div className="fixed sm:absolute left-4 right-4 sm:left-0 sm:right-auto mt-2 sm:w-[580px] md:w-[660px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-150">
+      {isOpen && (
+        <div className="fixed sm:absolute left-4 right-4 sm:left-0 sm:right-auto mt-2 sm:w-[580px] md:w-[660px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-[60] animate-in fade-in zoom-in-95 duration-150">
           <div className="grid grid-cols-1 sm:grid-cols-12 max-h-[72vh] sm:max-h-[420px]">
             {/* Columna Izquierda: Nivel 1 */}
             <div className="sm:col-span-5 bg-slate-900 text-white py-2 overflow-y-auto">

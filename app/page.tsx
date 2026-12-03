@@ -2,7 +2,7 @@
 import { Metadata } from 'next';
 import Link from 'next/link';
 import ProductCard from '../components/ProductCard';
-import StorefrontFilters from '../components/StorefrontFilters';
+import StorefrontFilters, { MatchedSearchCategory } from '../components/StorefrontFilters';
 import CategoriesDropdown from '../components/CategoriesDropdown';
 import HeroCarousel from '../components/HeroCarousel';
 import SearchTracker from '@/components/SearchTracker';
@@ -32,7 +32,7 @@ export async function generateMetadata({
   searchParams: SearchParams;
 }): Promise<Metadata> {
   const resolvedParams = await searchParams;
-  const query = resolvedParams?.search;
+  const query = resolvedParams?.search?.trim();
 
   return {
     title: query ? `${query} en Mission Vende` : 'Mission Vende | Compra y Venta en Misiones',
@@ -51,7 +51,9 @@ async function getProductsData(resolvedParams: { [key: string]: string | undefin
     const res = await fetch(`${API_BASE_SERVER}/products?${params.toString()}`, {
       cache: 'no-store',
     });
-    if (!res.ok) return { products: [], pagination: { currentPage: 1, totalPages: 1, totalItems: 0 } };
+    if (!res.ok) {
+      return { products: [], pagination: { currentPage: 1, totalPages: 1, totalItems: 0 } };
+    }
     return await res.json();
   } catch {
     return { products: [], pagination: { currentPage: 1, totalPages: 1, totalItems: 0 } };
@@ -61,7 +63,7 @@ async function getProductsData(resolvedParams: { [key: string]: string | undefin
 async function getCategoryTree(): Promise<CategoryNode[]> {
   try {
     const res = await fetch(`${API_BASE_SERVER}/categories/tree`, {
-      cache: 'no-store',
+      next: { revalidate: 120 },
     });
     if (!res.ok) return [];
     const data = await res.json();
@@ -93,6 +95,21 @@ const buildUrl = (
   return qs ? `/?${qs}` : '/';
 };
 
+const extractMatchedCategories = (products: any[]): MatchedSearchCategory[] => {
+  const map = new Map<string, MatchedSearchCategory>();
+  for (const prod of products) {
+    const cat = prod?.category;
+    if (!cat?.id || !cat?.name) continue;
+    const existing = map.get(cat.id);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      map.set(cat.id, { id: cat.id, name: cat.name, count: 1 });
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+};
+
 export default async function HomePage({ searchParams }: { searchParams: SearchParams }) {
   const resolvedParams = await searchParams;
 
@@ -102,7 +119,8 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   );
   const currentType = (resolvedParams.type || '') as ListingType | '';
   const currentCategoryId = resolvedParams.categoryId || '';
-  const currentPage = Number(resolvedParams.page) || 1;
+  const rawPage = Number(resolvedParams.page);
+  const currentPage = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
 
   const [productsData, categories] = await Promise.all([
     getProductsData(resolvedParams),
@@ -122,8 +140,16 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   const activeCategoryNode = activePath[activePath.length - 1] || null;
   const activeLevel2Id = activePath[1]?.id || '';
 
-  const showScopedSidebar = Boolean(currentCategoryId || searchQuery);
+  // Categorías reales presentes en los resultados actuales de la búsqueda
+  const matchedCategories = searchQuery ? extractMatchedCategories(products) : [];
+
+  // Sidebar en escritorio solo si hay subcategorías de la rama activa o subrubros reales de la búsqueda
   const sidebarSubcategories: CategoryNode[] = activeRootNode?.children || [];
+  const showCategorySidebar = Boolean(currentCategoryId && sidebarSubcategories.length > 0);
+  const showSearchRubroSidebar = Boolean(
+    searchQuery && !currentCategoryId && matchedCategories.length > 1
+  );
+  const showScopedSidebar = showCategorySidebar || showSearchRubroSidebar;
 
   const mobilePills: CategoryNode[] = activeCategoryNode
     ? activeCategoryNode.children && activeCategoryNode.children.length > 0
@@ -135,11 +161,12 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
 
   const activeHeading = activeCategoryNode
     ? activeCategoryNode.name
-    : isSearchActive
-      ? 'Resultados de tu búsqueda'
-      : 'Últimas publicaciones';
+    : searchQuery
+      ? `Resultados para "${searchQuery}"`
+      : isSearchActive
+        ? 'Resultados filtrados'
+        : 'Últimas publicaciones';
 
-  // Llamado contextual al Mercado Inverso cuando hay búsqueda por texto con 0 o menos de 3 resultados
   const showReverseMarketCta = Boolean(searchQuery && pagination.totalItems < 3);
 
   return (
@@ -148,55 +175,60 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
 
       {!isSearchActive && <HeroCarousel />}
 
-      <StorefrontFilters categories={categories} />
+      <StorefrontFilters categories={categories} matchedCategories={matchedCategories} />
 
-      {/* Barra Secundaria estilo Mercado Libre: Menú Categorías ▾ + Pestañas de Tipo */}
+      {/* Barra Secundaria: CategoriesDropdown fuera del overflow-x-auto y oculto durante búsquedas por texto */}
       <div className="bg-white border-b border-gray-200 sticky top-[116px] md:top-[120px] z-30 shadow-xs">
-        <div className="container mx-auto px-4 py-2.5 flex gap-2.5 overflow-x-auto scrollbar-hide items-center">
-          <CategoriesDropdown categories={visibleRoots} currentCategoryId={currentCategoryId} />
+        <div className="container mx-auto px-4 py-2.5 flex items-center gap-2.5">
+          {!searchQuery && (
+            <>
+              <CategoriesDropdown categories={visibleRoots} currentCategoryId={currentCategoryId} />
+              <span className="h-5 w-px bg-slate-200 shrink-0" />
+            </>
+          )}
 
-          <span className="h-5 w-px bg-slate-200 shrink-0" />
-
-          <Link
-            href={buildUrl(resolvedParams, { type: null, categoryId: null })}
-            className={`px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
-              !currentType && !currentCategoryId
-                ? 'bg-[#1a237e] text-white shadow-sm'
-                : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
-            }`}
-          >
-            Todo
-          </Link>
-          <Link
-            href={buildUrl(resolvedParams, { type: 'PRODUCTO', categoryId: null })}
-            className={`px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
-              currentType === 'PRODUCTO'
-                ? 'bg-[#1a237e] text-white shadow-sm'
-                : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
-            }`}
-          >
-            📦 Productos Físicos
-          </Link>
-          <Link
-            href={buildUrl(resolvedParams, { type: 'SERVICIO', categoryId: null })}
-            className={`px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
-              currentType === 'SERVICIO'
-                ? 'bg-[#1a237e] text-white shadow-sm'
-                : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
-            }`}
-          >
-            🛠️ Servicios Profesionales
-          </Link>
-          <Link
-            href={buildUrl(resolvedParams, { type: 'INFOPRODUCTO', categoryId: null })}
-            className={`px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
-              currentType === 'INFOPRODUCTO'
-                ? 'bg-[#1a237e] text-white shadow-sm'
-                : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
-            }`}
-          >
-            📂 Infoproductos Digitales
-          </Link>
+          <div className="flex gap-2.5 overflow-x-auto scrollbar-hide items-center flex-1">
+            <Link
+              href={buildUrl(resolvedParams, { type: null, categoryId: null })}
+              className={`px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
+                !currentType && !currentCategoryId
+                  ? 'bg-[#1a237e] text-white shadow-sm'
+                  : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
+              }`}
+            >
+              Todo
+            </Link>
+            <Link
+              href={buildUrl(resolvedParams, { type: 'PRODUCTO', categoryId: null })}
+              className={`px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
+                currentType === 'PRODUCTO'
+                  ? 'bg-[#1a237e] text-white shadow-sm'
+                  : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
+              }`}
+            >
+              📦 Productos Físicos
+            </Link>
+            <Link
+              href={buildUrl(resolvedParams, { type: 'SERVICIO', categoryId: null })}
+              className={`px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
+                currentType === 'SERVICIO'
+                  ? 'bg-[#1a237e] text-white shadow-sm'
+                  : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
+              }`}
+            >
+              🛠️ Servicios Profesionales
+            </Link>
+            <Link
+              href={buildUrl(resolvedParams, { type: 'INFOPRODUCTO', categoryId: null })}
+              className={`px-4 py-2 rounded-full text-xs sm:text-sm font-black transition-colors whitespace-nowrap ${
+                currentType === 'INFOPRODUCTO'
+                  ? 'bg-[#1a237e] text-white shadow-sm'
+                  : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
+              }`}
+            >
+              📂 Infoproductos Digitales
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -270,27 +302,29 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
 
         <div
           className={
-            showScopedSidebar && (sidebarSubcategories.length > 0 || visibleRoots.length > 0)
+            showScopedSidebar
               ? 'grid grid-cols-1 lg:grid-cols-12 gap-7 items-start'
               : 'block'
           }
         >
-          {/* Sidebar Acotado */}
+          {/* Sidebar Contextual: solo subcategorías de la rama activa o subrubros reales de la búsqueda */}
           {showScopedSidebar && (
             <aside className="hidden lg:block lg:col-span-3 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs sticky top-44 max-h-[calc(100vh-12rem)] overflow-y-auto">
               <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-100">
                 <h2 className="text-xs font-black text-slate-900 uppercase tracking-wider truncate">
-                  {activeRootNode ? activeRootNode.name : 'Filtrar por rubro'}
+                  {showCategorySidebar && activeRootNode
+                    ? activeRootNode.name
+                    : 'Rubros en tu búsqueda'}
                 </h2>
                 <Link
                   href={buildUrl(resolvedParams, { categoryId: null })}
                   className="text-[11px] font-bold text-[#1a237e] hover:underline shrink-0"
                 >
-                  Todas
+                  Limpiar
                 </Link>
               </div>
 
-              {activeRootNode && sidebarSubcategories.length > 0 ? (
+              {showCategorySidebar ? (
                 <ul className="space-y-1">
                   {sidebarSubcategories.map((sub) => {
                     const isSubActive = sub.id === currentCategoryId;
@@ -343,13 +377,16 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
                 </ul>
               ) : (
                 <ul className="space-y-1">
-                  {visibleRoots.map((root) => (
-                    <li key={root.id}>
+                  {matchedCategories.map((cat) => (
+                    <li key={cat.id}>
                       <Link
-                        href={buildUrl(resolvedParams, { categoryId: root.id })}
-                        className="block px-3 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-[#1a237e] truncate"
+                        href={buildUrl(resolvedParams, { categoryId: cat.id })}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-[#1a237e]"
                       >
-                        {root.name}
+                        <span className="truncate">{cat.name}</span>
+                        <span className="text-[10px] font-black text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full shrink-0">
+                          {cat.count}
+                        </span>
                       </Link>
                     </li>
                   ))}
@@ -441,7 +478,6 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
               </>
             )}
 
-            {/* Integración Contextual con Mercado Inverso (< 3 resultados en búsqueda — Task 63B.3) */}
             {showReverseMarketCta && (
               <div className="mt-8 rounded-3xl bg-gradient-to-r from-purple-900 via-[#1a237e] to-indigo-900 p-6 md:p-7 text-white shadow-md border border-purple-400/20 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                 <div className="space-y-1">

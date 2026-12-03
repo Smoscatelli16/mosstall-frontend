@@ -10,7 +10,21 @@ import {
   findCategoryPath,
 } from '../lib/categoryTree';
 
-export default function StorefrontFilters({ categories }: { categories: CategoryNode[] }) {
+export type MatchedSearchCategory = {
+  id: string;
+  name: string;
+  count: number;
+};
+
+interface StorefrontFiltersProps {
+  categories: CategoryNode[];
+  matchedCategories?: MatchedSearchCategory[];
+}
+
+export default function StorefrontFilters({
+  categories,
+  matchedCategories = [],
+}: StorefrontFiltersProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -32,6 +46,8 @@ export default function StorefrontFilters({ categories }: { categories: Category
   const [sortOrder, setSortOrder] = useState(urlSort);
   const [showFilters, setShowFilters] = useState(false);
 
+  const isTextSearchActive = Boolean(urlSearch.trim());
+
   useEffect(() => {
     setSearchTerm(urlSearch);
     setSelectedCategoryId(urlCategoryId);
@@ -49,8 +65,8 @@ export default function StorefrontFilters({ categories }: { categories: Category
       if (urlType) nextParams.set('type', urlType);
       if (searchTerm.trim()) nextParams.set('search', searchTerm.trim());
       if (selectedCategoryId) nextParams.set('categoryId', selectedCategoryId);
-      if (minPrice) nextParams.set('minPrice', minPrice);
-      if (maxPrice) nextParams.set('maxPrice', maxPrice);
+      if (minPrice && Number(minPrice) >= 0) nextParams.set('minPrice', minPrice);
+      if (maxPrice && Number(maxPrice) >= 0) nextParams.set('maxPrice', maxPrice);
       if (condition) nextParams.set('condition', condition);
       if (currency) nextParams.set('currency', currency);
       if (sortOrder && sortOrder !== 'newest') nextParams.set('sort', sortOrder);
@@ -85,7 +101,6 @@ export default function StorefrontFilters({ categories }: { categories: Category
     [categories, urlType]
   );
 
-  // Descomposición limpia de la ruta seleccionada para selectores en cascada (Nivel 1 -> 2 -> 3)
   const selectedTrail = useMemo(
     () => (selectedCategoryId ? findCategoryPath(categories, selectedCategoryId) : []),
     [categories, selectedCategoryId]
@@ -149,7 +164,7 @@ export default function StorefrontFilters({ categories }: { categories: Category
 
           <button
             type="button"
-            onClick={() => setShowFilters(!showFilters)}
+            onClick={() => setShowFilters((prev) => !prev)}
             className={`shrink-0 flex items-center justify-center gap-1.5 px-3 md:px-5 py-2.5 rounded-xl border font-bold text-sm transition-colors ${
               showFilters
                 ? 'bg-white text-[#1a237e] border-white shadow-sm'
@@ -166,66 +181,105 @@ export default function StorefrontFilters({ categories }: { categories: Category
           </button>
         </div>
 
-        {/* ÁREA DE FILTROS DESPLEGABLE CON SELECTORES EN CASCADA (Task 63A.1) */}
+        {/* ÁREA DE FILTROS CONTEXTUALES (Task 64.2) */}
         <div
           className={`transition-all duration-300 ease-in-out overflow-hidden max-w-5xl mx-auto ${
             showFilters ? 'max-h-[540px] opacity-100 pt-4 pb-1' : 'max-h-0 opacity-0 m-0'
           }`}
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 text-sm font-bold">
-            {/* Selector 1: Categoría Principal (solo Nivel 1, máx 9-10 opciones limpias) */}
-            <select
-              value={selectedLevel1Id}
-              onChange={(e) => setSelectedCategoryId(e.target.value)}
-              aria-label="Categoría principal"
-              className="w-full bg-white/10 text-white border border-white/15 rounded-xl px-3.5 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors"
-            >
-              <option value="" className="text-gray-900 bg-white font-bold">
-                Categoría: Todas
-              </option>
-              {visibleRoots.map((root) => (
-                <option key={root.id} value={root.id} className="text-gray-900 bg-white font-semibold">
-                  {root.name}
-                </option>
-              ))}
-            </select>
-
-            {/* Selector 2: Subcategoría (aparece dinámicamente tras elegir Nivel 1) */}
-            {selectedLevel1Id && level2Options.length > 0 && (
-              <select
-                value={selectedLevel2Id}
-                onChange={(e) => setSelectedCategoryId(e.target.value || selectedLevel1Id)}
-                aria-label="Subcategoría"
-                className="w-full bg-white/15 text-white border border-white/25 rounded-xl px-3.5 py-2.5 hover:bg-white/25 cursor-pointer outline-none transition-colors"
-              >
-                <option value="" className="text-gray-900 bg-white font-bold">
-                  Subcategoría: Todas en {level1Node?.name}
-                </option>
-                {level2Options.map((sub) => (
-                  <option key={sub.id} value={sub.id} className="text-gray-900 bg-white font-semibold">
-                    {sub.name}
+            {/* En búsqueda por texto: mostrar solo subrubros reales de los resultados (sin categorías irrelevantes) */}
+            {isTextSearchActive ? (
+              (matchedCategories.length > 0 || selectedCategoryId) && (
+                <select
+                  value={selectedCategoryId}
+                  onChange={(e) => setSelectedCategoryId(e.target.value)}
+                  aria-label="Filtrar por rubro encontrado"
+                  className="w-full bg-white/15 text-white border border-white/25 rounded-xl px-3.5 py-2.5 hover:bg-white/25 cursor-pointer outline-none transition-colors"
+                >
+                  <option value="" className="text-gray-900 bg-white font-bold">
+                    Rubro: Todos los resultados
                   </option>
-                ))}
-              </select>
-            )}
-
-            {/* Selector 3: Tipo Específico (aparece solo si la Subcategoría posee Nivel 3) */}
-            {selectedLevel2Id && level3Options.length > 0 && (
-              <select
-                value={selectedLevel3Id}
-                onChange={(e) => setSelectedCategoryId(e.target.value || selectedLevel2Id)}
-                aria-label="Tipo específico"
-                className="w-full bg-white/15 text-white border border-white/25 rounded-xl px-3.5 py-2.5 hover:bg-white/25 cursor-pointer outline-none transition-colors"
-              >
-                <option value="" className="text-gray-900 bg-white font-bold">
-                  Tipo: Todos en {level2Node?.name}
-                </option>
-                {level3Options.map((leaf) => (
-                  <option key={leaf.id} value={leaf.id} className="text-gray-900 bg-white font-semibold">
-                    {leaf.name}
+                  {matchedCategories.map((cat) => (
+                    <option
+                      key={cat.id}
+                      value={cat.id}
+                      className="text-gray-900 bg-white font-semibold"
+                    >
+                      {cat.name} ({cat.count})
+                    </option>
+                  ))}
+                </select>
+              )
+            ) : (
+              <>
+                {/* Selector 1: Categoría Principal */}
+                <select
+                  value={selectedLevel1Id}
+                  onChange={(e) => setSelectedCategoryId(e.target.value)}
+                  aria-label="Categoría principal"
+                  className="w-full bg-white/10 text-white border border-white/15 rounded-xl px-3.5 py-2.5 hover:bg-white/20 cursor-pointer outline-none transition-colors"
+                >
+                  <option value="" className="text-gray-900 bg-white font-bold">
+                    Categoría: Todas
                   </option>
-                ))}
-              </select>
+                  {visibleRoots.map((root) => (
+                    <option
+                      key={root.id}
+                      value={root.id}
+                      className="text-gray-900 bg-white font-semibold"
+                    >
+                      {root.name}
+                    </option>
+                  ))}
+                </select>
+
+                {/* Selector 2: Subcategoría */}
+                {selectedLevel1Id && level2Options.length > 0 && (
+                  <select
+                    value={selectedLevel2Id}
+                    onChange={(e) => setSelectedCategoryId(e.target.value || selectedLevel1Id)}
+                    aria-label="Subcategoría"
+                    className="w-full bg-white/15 text-white border border-white/25 rounded-xl px-3.5 py-2.5 hover:bg-white/25 cursor-pointer outline-none transition-colors"
+                  >
+                    <option value="" className="text-gray-900 bg-white font-bold">
+                      Subcategoría: Todas en {level1Node?.name}
+                    </option>
+                    {level2Options.map((sub) => (
+                      <option
+                        key={sub.id}
+                        value={sub.id}
+                        className="text-gray-900 bg-white font-semibold"
+                      >
+                        {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {/* Selector 3: Tipo Específico */}
+                {selectedLevel2Id && level3Options.length > 0 && (
+                  <select
+                    value={selectedLevel3Id}
+                    onChange={(e) => setSelectedCategoryId(e.target.value || selectedLevel2Id)}
+                    aria-label="Tipo específico"
+                    className="w-full bg-white/15 text-white border border-white/25 rounded-xl px-3.5 py-2.5 hover:bg-white/25 cursor-pointer outline-none transition-colors"
+                  >
+                    <option value="" className="text-gray-900 bg-white font-bold">
+                      Tipo: Todos en {level2Node?.name}
+                    </option>
+                    {level3Options.map((leaf) => (
+                      <option
+                        key={leaf.id}
+                        value={leaf.id}
+                        className="text-gray-900 bg-white font-semibold"
+                      >
+                        {leaf.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
             )}
 
             <select
@@ -284,6 +338,7 @@ export default function StorefrontFilters({ categories }: { categories: Category
               <span className="text-white/70 font-black">$</span>
               <input
                 type="number"
+                min="0"
                 placeholder="Mínimo"
                 value={minPrice}
                 onChange={(e) => setMinPrice(e.target.value)}
@@ -292,6 +347,7 @@ export default function StorefrontFilters({ categories }: { categories: Category
               <span className="text-white/30 font-bold">-</span>
               <input
                 type="number"
+                min="0"
                 placeholder="Máximo"
                 value={maxPrice}
                 onChange={(e) => setMaxPrice(e.target.value)}

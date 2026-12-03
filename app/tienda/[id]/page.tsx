@@ -1,4 +1,5 @@
 // app/tienda/[id]/page.tsx
+import { cache } from 'react';
 import { Metadata } from 'next';
 import Link from 'next/link';
 import StoreAvatar from '../../../components/StoreAvatar';
@@ -63,9 +64,19 @@ const resolveServerApiBase = (): string => {
   return raw.endsWith('/api') ? raw : `${raw}/api`;
 };
 
+const sanitizeImageUrl = (raw?: string | null): string | null => {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (/^https?:\/\/.+/i.test(trimmed) || /^\/[^/]/.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+};
+
 const API_BASE_SERVER = resolveServerApiBase();
 
-async function getStoreData(storeIdentifier: string): Promise<StoreData | null> {
+// Deduplicado por request entre generateMetadata y StorePage mediante React cache()
+const getStoreData = cache(async (storeIdentifier: string): Promise<StoreData | null> => {
   if (!storeIdentifier || storeIdentifier === 'undefined' || storeIdentifier === 'null') {
     return null;
   }
@@ -80,7 +91,6 @@ async function getStoreData(storeIdentifier: string): Promise<StoreData | null> 
       return await primaryRes.json();
     }
 
-    // Respaldo contra ruta legacy /stores/:id durante despliegues escalonados
     const fallbackRes = await fetch(`${API_BASE_SERVER}/stores/${cleanId}`, {
       cache: 'no-store',
     });
@@ -94,7 +104,7 @@ async function getStoreData(storeIdentifier: string): Promise<StoreData | null> 
     console.error('[Next.js Server] Falla al cargar tienda pública:', error);
     return null;
   }
-}
+});
 
 export async function generateMetadata({
   params,
@@ -113,6 +123,8 @@ export async function generateMetadata({
     ? store.description.substring(0, 160)
     : `Explorá el catálogo de ${store.name} con compra protegida en Mission Vende.`;
 
+  const safeLogo = sanitizeImageUrl(store.logoUrl);
+
   return {
     title,
     description,
@@ -120,7 +132,7 @@ export async function generateMetadata({
       title,
       description,
       siteName: 'Mission Vende',
-      ...(store.logoUrl ? { images: [{ url: store.logoUrl, alt: store.name }] } : {}),
+      ...(safeLogo ? { images: [{ url: safeLogo, alt: store.name }] } : {}),
     },
   };
 }
@@ -166,16 +178,51 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
     ? `${store.address.city}, ${store.address.province}`
     : 'Misiones, Argentina';
   const recentReviews = store.owner?.reviewsReceived || [];
+  const safeBannerUrl = sanitizeImageUrl(store.bannerUrl);
+  const safeCertifications = (profProfile?.certifications || [])
+    .slice(0, 4)
+    .map((url) => sanitizeImageUrl(url))
+    .filter((url): url is string => Boolean(url));
+
+  // Proyección explícita de campos públicos antes de serializar hacia Client Component
+  const safeProducts = Array.isArray(store.products)
+    ? store.products.map((p) => ({
+        id: p.id,
+        title: p.title,
+        description: p.description,
+        price: p.price,
+        currency: p.currency,
+        createdAt: p.createdAt,
+        type: p.type,
+        status: p.status,
+        images: Array.isArray(p.images) ? p.images : [],
+        condition: p.condition ?? null,
+        brand: p.brand ?? null,
+        model: p.model ?? null,
+        year: p.year ?? null,
+        mileage: p.mileage ?? null,
+        category: p.category
+          ? { id: p.category.id, name: p.category.name, slug: p.category.slug }
+          : undefined,
+        store: {
+          id: store.id,
+          name: store.name,
+          logoUrl: store.logoUrl,
+          type: store.type,
+        },
+      }))
+    : [];
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
       <div className="relative w-full h-44 md:h-56 overflow-hidden bg-gradient-to-r from-[#1a237e] via-[#1e3a8a] to-[#0f172a]">
         <div className="absolute -top-24 -right-24 w-80 h-80 bg-white/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -left-24 w-72 h-72 bg-blue-400/15 rounded-full blur-2xl pointer-events-none" />
-        {store.bannerUrl && (
+        {safeBannerUrl && (
           <img
-            src={store.bannerUrl}
+            src={safeBannerUrl}
             alt={`Portada de ${store.name}`}
+            decoding="async"
             className="absolute inset-0 w-full h-full object-cover mix-blend-overlay opacity-45"
           />
         )}
@@ -259,10 +306,10 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
 
                 <div className="bg-slate-50 rounded-2xl p-3 text-center border border-slate-100">
                   <span className="text-lg sm:text-xl font-black text-[#1a237e] block">
-                    {store.products.length}
+                    {safeProducts.length}
                   </span>
                   <span className="text-[11px] font-bold text-slate-500">
-                    {store.products.length === 1 ? 'Publicación' : 'Publicaciones'}
+                    {safeProducts.length === 1 ? 'Publicación' : 'Publicaciones'}
                   </span>
                 </div>
               </div>
@@ -292,18 +339,24 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
                     {profProfile.experienceYears} años
                   </p>
                 )}
-                {profProfile.certifications && profProfile.certifications.length > 0 && (
+                {safeCertifications.length > 0 && (
                   <div className="pt-1">
                     <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
                       Credenciales
                     </p>
                     <div className="grid grid-cols-2 gap-2">
-                      {profProfile.certifications.slice(0, 4).map((cert, idx) => (
+                      {safeCertifications.map((cert, idx) => (
                         <div
                           key={idx}
                           className="aspect-video bg-slate-100 rounded-lg overflow-hidden border border-slate-200"
                         >
-                          <img src={cert} alt="Certificado" className="w-full h-full object-cover" />
+                          <img
+                            src={cert}
+                            alt="Certificado"
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                       ))}
                     </div>
@@ -364,7 +417,7 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
               </h2>
             </div>
 
-            <StoreCatalogClient products={store.products} isService={isService} />
+            <StoreCatalogClient products={safeProducts} isService={isService} />
           </section>
         </div>
       </div>

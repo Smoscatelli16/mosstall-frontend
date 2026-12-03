@@ -41,6 +41,15 @@ const isRecentlyPublished = (createdAt?: string): boolean => {
   return ageMs >= 0 && ageMs <= FORTY_EIGHT_HOURS_MS;
 };
 
+const getSafeImageUrl = (rawUrl?: string | null): string | null => {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (/^https?:\/\/.+/i.test(trimmed) || /^\/[^/]/.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+};
+
 export default function ProductCard({ product }: { product: Product }) {
   const showPrice = product.price > 0;
   const isService = product.type === 'SERVICIO';
@@ -57,7 +66,10 @@ export default function ProductCard({ product }: { product: Product }) {
   const typeIcon =
     product.type === 'SERVICIO' ? '🛠️' : product.type === 'INFOPRODUCTO' ? '📂' : '📦';
   const hasVehicleSpecs = product.brand || product.model || product.year;
-  const mainImage = product.images && product.images.length > 0 ? product.images[0] : null;
+  const mainImage =
+    Array.isArray(product.images) && product.images.length > 0
+      ? getSafeImageUrl(product.images[0])
+      : null;
   const sellerDisplayName = product.store?.name || product.creator?.name || 'Tienda Oficial';
   const isRecentBadgeVisible = isRecentlyPublished(product.createdAt);
 
@@ -72,16 +84,18 @@ export default function ProductCard({ product }: { product: Product }) {
           <img
             src={mainImage}
             alt={product.title}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
           />
         ) : (
           <span className="text-4xl filter grayscale opacity-20 text-black">{typeIcon}</span>
         )}
 
-        {/* Etiqueta NUEVO: solo durante las primeras 48 horas desde la publicación (Task 63A.3) */}
+        {/* Insignia temporal de novedad: estrictamente primeras 48 horas desde createdAt (Task 64.3) */}
         {isRecentBadgeVisible && (
-          <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-white rounded-md shadow-sm bg-[#d50000] z-10">
-            NUEVO
+          <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white rounded-md shadow-sm bg-[#d50000] z-10">
+            RECIÉN AGREGADO
           </span>
         )}
 
