@@ -1,8 +1,9 @@
-// app/layout.tsx
+// src/app/layout.tsx
 import type { Metadata } from "next";
 import { Quicksand } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
+import Footer from "@/components/Footer";
 import MandatoryReviewModal from "@/components/MandatoryReviewModal";
 import NextTopLoader from 'nextjs-toploader';
 import PostHogProvider from "@/providers/PostHogProvider";
@@ -16,7 +17,8 @@ const quicksand = Quicksand({
 
 export const metadata: Metadata = {
   title: "Mission Vende",
-  description: "Tu dinero protegido hasta que recibís el producto. Comprá, vendé y contratá servicios con garantía de confianza en Misiones.",
+  description:
+    "Tu dinero protegido hasta que recibís el producto. Comprá, vendé y contratá servicios con garantía de confianza en Misiones.",
   icons: {
     icon: "/iso-color.png",
   },
@@ -50,10 +52,10 @@ export default function RootLayout({
           <MandatoryReviewModal />
 
           <div className="flex-grow flex flex-col">
-            <PostHogProvider>
-              {children}
-            </PostHogProvider>
+            <PostHogProvider>{children}</PostHogProvider>
           </div>
+
+          <Footer />
         </ToastProvider>
       </body>
     </html>

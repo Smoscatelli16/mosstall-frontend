@@ -7,11 +7,18 @@ import { authFetch } from '../../../lib/authSession';
 import { useToast } from '../../../components/ui/ToastProvider';
 
 type KycEvidencePayload = {
-  dniFrontUrl?: string | null;
-  dniBackUrl?: string | null;
-  selfieUrl?: string | null;
+  hasDniFront?: boolean;
+  hasDniBack?: boolean;
+  hasSelfie?: boolean;
   fallbackReason?: string | null;
   submittedAt?: string | null;
+};
+
+type SignedKycUrls = {
+  dniFrontUrl: string | null;
+  dniBackUrl: string | null;
+  selfieUrl: string | null;
+  expiresAt: string;
 };
 
 type KycStoreWithEvidence = KycStoreItem & {
@@ -25,8 +32,14 @@ type Props = {
   onRefresh: () => Promise<void>;
 };
 
+const isSafeHttpUrl = (url?: string | null): url is string =>
+  typeof url === 'string' && /^https?:\/\/.+/i.test(url.trim());
+
 export default function KycAuditTab({ stores, filter, onFilterChange, onRefresh }: Props) {
   const { toast } = useToast();
+
+  const [signedUrlsByStore, setSignedUrlsByStore] = useState<Record<string, SignedKycUrls>>({});
+  const [loadingStoreId, setLoadingStoreId] = useState<string | null>(null);
 
   const [modal, setModal] = useState<{
     isOpen: boolean;
@@ -35,6 +48,34 @@ export default function KycAuditTab({ stores, filter, onFilterChange, onRefresh 
     reason: string;
   }>({ isOpen: false, store: null, decision: 'APPROVE', reason: '' });
   const [submitting, setSubmitting] = useState(false);
+
+  const handleLoadSignedEvidence = async (storeId: string) => {
+    setLoadingStoreId(storeId);
+    try {
+      const res = await authFetch(
+        `${API_BASE}/admin/kyc/${encodeURIComponent(storeId)}/evidence-urls`
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'No se pudo generar acceso temporal a los documentos.');
+      }
+
+      setSignedUrlsByStore((prev) => ({
+        ...prev,
+        [storeId]: {
+          dniFrontUrl: isSafeHttpUrl(data.dniFrontUrl) ? data.dniFrontUrl : null,
+          dniBackUrl: isSafeHttpUrl(data.dniBackUrl) ? data.dniBackUrl : null,
+          selfieUrl: isSafeHttpUrl(data.selfieUrl) ? data.selfieUrl : null,
+          expiresAt: data.expiresAt,
+        },
+      }));
+      toast.info('Acceso temporal habilitado por 5 minutos (auditado).');
+    } catch (err: any) {
+      toast.error(err?.message || 'Error al cargar documentos privados KYC.');
+    } finally {
+      setLoadingStoreId(null);
+    }
+  };
 
   const submitKycReview = async () => {
     if (!modal.store) return;
@@ -45,21 +86,29 @@ export default function KycAuditTab({ stores, filter, onFilterChange, onRefresh 
 
     setSubmitting(true);
     try {
-      const res = await authFetch(`${API_BASE}/admin/kyc/${modal.store.id}/review`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          decision: modal.decision,
-          reason: modal.reason.trim() || undefined,
-        }),
-      });
+      const res = await authFetch(
+        `${API_BASE}/admin/kyc/${encodeURIComponent(modal.store.id)}/review`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            decision: modal.decision,
+            reason: modal.reason.trim() || undefined,
+          }),
+        }
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error ejecutando auditoría KYC.');
 
       toast.success(data.message || 'Auditoría KYC procesada correctamente.');
       setModal({ isOpen: false, store: null, decision: 'APPROVE', reason: '' });
+      setSignedUrlsByStore((prev) => {
+        const next = { ...prev };
+        delete next[modal.store!.id];
+        return next;
+      });
       await onRefresh();
     } catch (err: any) {
       toast.error(err?.message || 'Error al procesar la revisión KYC.');
@@ -109,8 +158,12 @@ export default function KycAuditTab({ stores, filter, onFilterChange, onRefresh 
           {stores.map((store) => {
             const evidence = store.kycEvidence;
             const hasDocs = Boolean(
-              evidence?.dniFrontUrl || evidence?.dniBackUrl || evidence?.selfieUrl
+              evidence?.hasDniFront || evidence?.hasDniBack || evidence?.hasSelfie
             );
+            const signedBundle = signedUrlsByStore[store.id];
+            const isExpired =
+              signedBundle && new Date(signedBundle.expiresAt).getTime() <= Date.now();
+            const isLoadingThis = loadingStoreId === store.id;
 
             return (
               <div
@@ -166,11 +219,11 @@ export default function KycAuditTab({ stores, filter, onFilterChange, onRefresh 
                     )}
                   </div>
 
-                  {/* Evidencia Documental KYC (DNI + Selfie - Task 62A.4) */}
+                  {/* Evidencia Documental KYC Privada (URLs firmadas TTL 5 min - Task 65.3) */}
                   <div className="bg-indigo-50/50 p-3.5 rounded-2xl border border-indigo-100 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-black text-[#1a237e] uppercase tracking-wider">
-                        Documentación KYC Adjunta
+                        Documentación KYC Privada
                       </span>
                       {evidence?.submittedAt && (
                         <span className="text-[10px] font-semibold text-slate-500">
@@ -186,67 +239,92 @@ export default function KycAuditTab({ stores, filter, onFilterChange, onRefresh 
                     )}
 
                     {hasDocs ? (
-                      <div className="grid grid-cols-3 gap-2">
-                        {evidence?.dniFrontUrl && (
-                          <a
-                            href={evidence.dniFrontUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="group block rounded-xl overflow-hidden border border-slate-200 bg-white"
-                          >
-                            <div className="aspect-video bg-slate-100 overflow-hidden">
-                              <img
-                                src={evidence.dniFrontUrl}
-                                alt="DNI Frente"
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                              />
-                            </div>
-                            <span className="block text-[10px] font-bold text-center py-1 text-slate-700">
-                              DNI Frente ↗
-                            </span>
-                          </a>
-                        )}
+                      signedBundle && !isExpired ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-3 gap-2">
+                            {signedBundle.dniFrontUrl && (
+                              <a
+                                href={signedBundle.dniFrontUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="group block rounded-xl overflow-hidden border border-slate-200 bg-white"
+                              >
+                                <div className="aspect-video bg-slate-100 overflow-hidden">
+                                  <img
+                                    src={signedBundle.dniFrontUrl}
+                                    alt="DNI Frente"
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                  />
+                                </div>
+                                <span className="block text-[10px] font-bold text-center py-1 text-slate-700">
+                                  DNI Frente ↗
+                                </span>
+                              </a>
+                            )}
 
-                        {evidence?.dniBackUrl && (
-                          <a
-                            href={evidence.dniBackUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="group block rounded-xl overflow-hidden border border-slate-200 bg-white"
-                          >
-                            <div className="aspect-video bg-slate-100 overflow-hidden">
-                              <img
-                                src={evidence.dniBackUrl}
-                                alt="DNI Dorso"
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                              />
-                            </div>
-                            <span className="block text-[10px] font-bold text-center py-1 text-slate-700">
-                              DNI Dorso ↗
-                            </span>
-                          </a>
-                        )}
+                            {signedBundle.dniBackUrl && (
+                              <a
+                                href={signedBundle.dniBackUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="group block rounded-xl overflow-hidden border border-slate-200 bg-white"
+                              >
+                                <div className="aspect-video bg-slate-100 overflow-hidden">
+                                  <img
+                                    src={signedBundle.dniBackUrl}
+                                    alt="DNI Dorso"
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                  />
+                                </div>
+                                <span className="block text-[10px] font-bold text-center py-1 text-slate-700">
+                                  DNI Dorso ↗
+                                </span>
+                              </a>
+                            )}
 
-                        {evidence?.selfieUrl && (
-                          <a
-                            href={evidence.selfieUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="group block rounded-xl overflow-hidden border border-slate-200 bg-white"
-                          >
-                            <div className="aspect-video bg-slate-100 overflow-hidden">
-                              <img
-                                src={evidence.selfieUrl}
-                                alt="Selfie Titular"
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                              />
-                            </div>
-                            <span className="block text-[10px] font-bold text-center py-1 text-slate-700">
-                              Selfie ↗
-                            </span>
-                          </a>
-                        )}
-                      </div>
+                            {signedBundle.selfieUrl && (
+                              <a
+                                href={signedBundle.selfieUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="group block rounded-xl overflow-hidden border border-slate-200 bg-white"
+                              >
+                                <div className="aspect-video bg-slate-100 overflow-hidden">
+                                  <img
+                                    src={signedBundle.selfieUrl}
+                                    alt="Selfie Titular"
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                  />
+                                </div>
+                                <span className="block text-[10px] font-bold text-center py-1 text-slate-700">
+                                  Selfie ↗
+                                </span>
+                              </a>
+                            )}
+                          </div>
+                          <p className="text-[10px] text-slate-500 font-semibold">
+                            🔒 Enlaces firmados activos hasta{' '}
+                            {new Date(signedBundle.expiresAt).toLocaleTimeString('es-AR')}
+                          </p>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleLoadSignedEvidence(store.id)}
+                          disabled={isLoadingThis}
+                          className="w-full py-2.5 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-[#1a237e] font-black text-xs transition-colors disabled:opacity-50"
+                        >
+                          {isLoadingThis
+                            ? 'Generando acceso firmado...'
+                            : '🔐 Ver documentación KYC (Enlace temporal 5 min)'}
+                        </button>
+                      )
                     ) : (
                       <p className="text-[11px] text-slate-500 font-medium">
                         Sin capturas adjuntas en esta solicitud.

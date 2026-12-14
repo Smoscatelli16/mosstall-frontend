@@ -1,4 +1,4 @@
-// src/app/admin/page.tsx
+// app/admin/page.tsx
 "use client";
 
 import { useState, useEffect, useCallback } from 'react';
@@ -14,11 +14,15 @@ import {
 import EscrowMediationTab from './components/EscrowMediationTab';
 import KycAuditTab from './components/KycAuditTab';
 import IntelligenceTab from './components/IntelligenceTab';
+import WithdrawalsTab, { WithdrawalRequestItem } from './components/WithdrawalsTab';
+import { authFetch, clearSession, getAccessToken } from '../../lib/authSession';
 
 export default function AdminOperationsConsolePage() {
   const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<'escrow' | 'kyc' | 'intelligence'>('escrow');
+  const [activeTab, setActiveTab] = useState<'escrow' | 'kyc' | 'withdrawals' | 'intelligence'>(
+    'escrow'
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -28,8 +32,13 @@ export default function AdminOperationsConsolePage() {
   const [kycFilter, setKycFilter] = useState<'PENDING' | 'VERIFIED' | 'ALL'>('PENDING');
   const [kycStores, setKycStores] = useState<KycStoreItem[]>([]);
 
-  const [escrowFilter, setEscrowFilter] = useState<'ACTIVE' | 'DISPUTED' | 'PAID_HELD' | 'CLOSED'>('ACTIVE');
+  const [escrowFilter, setEscrowFilter] = useState<'ACTIVE' | 'DISPUTED' | 'PAID_HELD' | 'CLOSED'>(
+    'ACTIVE'
+  );
   const [operations, setOperations] = useState<EscrowOperation[]>([]);
+
+  const [withdrawalFilter, setWithdrawalFilter] = useState<'OPEN' | 'CLOSED' | 'ALL'>('OPEN');
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequestItem[]>([]);
 
   const [intelWindow, setIntelWindow] = useState<'DAILY' | 'WEEKLY'>('DAILY');
   const [intelCategory, setIntelCategory] = useState<string>('ALL');
@@ -37,17 +46,15 @@ export default function AdminOperationsConsolePage() {
   const [intelligence, setIntelligence] = useState<IntelligencePayload | null>(null);
 
   const loadOverview = useCallback(async () => {
-    const token = localStorage.getItem('token');
+    const token = getAccessToken();
     if (!token) {
       router.push('/login');
       return false;
     }
-    const res = await fetch(`${API_BASE}/admin/overview`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await authFetch(`${API_BASE}/admin/overview`);
     if (!res.ok) {
       if (res.status === 401) {
-        localStorage.removeItem('token');
+        clearSession();
         router.push('/login');
         return false;
       }
@@ -64,11 +71,7 @@ export default function AdminOperationsConsolePage() {
   }, [router]);
 
   const loadKycQueue = useCallback(async () => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
-    const res = await fetch(`${API_BASE}/admin/kyc/queue?status=${kycFilter}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await authFetch(`${API_BASE}/admin/kyc/queue?status=${kycFilter}`);
     if (res.ok) {
       const json = await res.json();
       setKycStores(json.data || []);
@@ -76,28 +79,28 @@ export default function AdminOperationsConsolePage() {
   }, [kycFilter]);
 
   const loadEscrowOperations = useCallback(async () => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
-    const res = await fetch(`${API_BASE}/admin/escrow/operations?state=${escrowFilter}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await authFetch(`${API_BASE}/admin/escrow/operations?state=${escrowFilter}`);
     if (res.ok) {
       const json = await res.json();
       setOperations(json.data || []);
     }
   }, [escrowFilter]);
 
+  const loadWithdrawals = useCallback(async () => {
+    const res = await authFetch(`${API_BASE}/admin/withdrawals?status=${withdrawalFilter}`);
+    if (res.ok) {
+      const json = await res.json();
+      setWithdrawals(json.data || []);
+    }
+  }, [withdrawalFilter]);
+
   const loadIntelligence = useCallback(async () => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
     const params = new URLSearchParams({
       windowType: intelWindow,
       category: intelCategory,
       ...(intelZone.trim() ? { zone: intelZone.trim() } : {}),
     });
-    const res = await fetch(`${API_BASE}/admin/intelligence?${params.toString()}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await authFetch(`${API_BASE}/admin/intelligence?${params.toString()}`);
     if (res.ok) {
       const json = await res.json();
       setIntelligence(json);
@@ -110,7 +113,12 @@ export default function AdminOperationsConsolePage() {
         setLoading(true);
         const authorized = await loadOverview();
         if (!authorized) return;
-        await Promise.all([loadKycQueue(), loadEscrowOperations(), loadIntelligence()]);
+        await Promise.all([
+          loadKycQueue(),
+          loadEscrowOperations(),
+          loadWithdrawals(),
+          loadIntelligence(),
+        ]);
       } catch (err: any) {
         setError(err.message || 'Error cargando la consola operativa.');
       } finally {
@@ -118,7 +126,7 @@ export default function AdminOperationsConsolePage() {
       }
     };
     void bootstrap();
-  }, [loadOverview, loadKycQueue, loadEscrowOperations, loadIntelligence]);
+  }, [loadOverview, loadKycQueue, loadEscrowOperations, loadWithdrawals, loadIntelligence]);
 
   if (loading) {
     return (
@@ -163,7 +171,7 @@ export default function AdminOperationsConsolePage() {
               Consola de Operaciones MossTall
             </h1>
             <p className="text-sm text-gray-500 font-medium">
-              Auditoría KYC comercial, mediación del fideicomiso, soporte logístico e inteligencia territorial
+              Auditoría KYC comercial, mediación del fideicomiso, arrepentimientos e inteligencia territorial
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -239,6 +247,16 @@ export default function AdminOperationsConsolePage() {
             🪪 Auditoría KYC Comercios ({kycStores.length})
           </button>
           <button
+            onClick={() => setActiveTab('withdrawals')}
+            className={`pb-3 px-5 text-sm font-black border-b-[3px] whitespace-nowrap transition-colors ${
+              activeTab === 'withdrawals'
+                ? 'border-[#d50000] text-[#d50000]'
+                : 'border-transparent text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            ↩️ Arrepentimientos Res. 424/2020 ({withdrawals.length})
+          </button>
+          <button
             onClick={() => setActiveTab('intelligence')}
             className={`pb-3 px-5 text-sm font-black border-b-[3px] whitespace-nowrap transition-colors ${
               activeTab === 'intelligence'
@@ -269,6 +287,15 @@ export default function AdminOperationsConsolePage() {
             onRefresh={async () => {
               await Promise.all([loadOverview(), loadKycQueue()]);
             }}
+          />
+        )}
+
+        {activeTab === 'withdrawals' && (
+          <WithdrawalsTab
+            items={withdrawals}
+            filter={withdrawalFilter}
+            onFilterChange={setWithdrawalFilter}
+            onRefresh={loadWithdrawals}
           />
         )}
 
