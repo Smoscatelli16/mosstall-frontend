@@ -34,6 +34,9 @@ type Store = {
   name: string;
   type: StoreType;
   logoUrl?: string | null;
+  isMerchantVerified?: boolean;
+  productsCount?: number;
+  preKycMaxListings?: number;
 };
 
 const DELIVERY_MODE_OPTIONS: Array<{
@@ -104,6 +107,10 @@ export default function PublishPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
+    const wantsNewStore =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('newStore') === '1';
+
     if (typeof document !== 'undefined' && document.referrer.includes('/dashboard')) {
       setBackTarget({ href: '/dashboard', label: '← Volver al panel' });
     }
@@ -128,10 +135,14 @@ export default function PublishPage() {
           const data: Store[] = await res.json();
           setMyStores(data);
 
-          if (data.length > 0) {
+          if (data.length > 0 && !wantsNewStore) {
             setSelectedStoreId(data[0].id);
             autoSetListingType(data[0].type);
           } else {
+            if (data.length > 0) {
+              setSelectedStoreId(data[0].id);
+              autoSetListingType(data[0].type);
+            }
             setIsCreatingStore(true);
           }
         } else {
@@ -172,7 +183,7 @@ export default function PublishPage() {
   };
 
   const handleStoreCreated = (newStore: Store) => {
-    setMyStores((prev) => [...prev, newStore]);
+    setMyStores((prev) => [{ ...newStore, productsCount: 0 }, ...prev]);
     setSelectedStoreId(newStore.id);
     autoSetListingType(newStore.type);
     setIsCreatingStore(false);
@@ -225,6 +236,12 @@ export default function PublishPage() {
     selectedCategoryName.toLowerCase().includes('especificar');
   const parsedPrice = parseCurrencyInput(priceInput);
 
+  const activeStore = myStores.find((s) => s.id === selectedStoreId);
+  const isStoreUnverified = Boolean(activeStore && activeStore.isMerchantVerified === false);
+  const preKycLimit = activeStore?.preKycMaxListings || 20;
+  const preKycCurrent = activeStore?.productsCount ?? 0;
+  const isPreKycLimitReached = isStoreUnverified && preKycCurrent >= preKycLimit;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -237,6 +254,14 @@ export default function PublishPage() {
 
     if (!selectedStoreId) {
       toast.warning('Seleccioná un Perfil Comercial / Tienda antes de publicar.');
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (isPreKycLimitReached) {
+      toast.warning(
+        `Alcanzaste el tope de ${preKycLimit} publicaciones previas a la verificación KYC de esta tienda.`
+      );
       setIsSubmitting(false);
       return;
     }
@@ -295,10 +320,17 @@ export default function PublishPage() {
       const data = await response.json();
 
       if (response.ok) {
-        toast.success('¡Publicación creada con éxito!');
-        router.replace(`/product/${data.id}`);
+        if (data.visibilityStatus === 'HIDDEN_UNTIL_KYC') {
+          toast.success(
+            '¡Publicación guardada en tu catálogo! Se mostrará al público apenas aprobemos tu tienda.'
+          );
+          router.replace('/dashboard');
+        } else {
+          toast.success('¡Publicación creada con éxito!');
+          router.replace(`/product/${data.id}`);
+        }
       } else {
-        toast.error(data.error || 'No se pudo crear la publicación. Verificá los datos.');
+        toast.error(data.message || data.error || 'No se pudo crear la publicación. Verificá los datos.');
         setIsSubmitting(false);
       }
     } catch {
@@ -314,8 +346,6 @@ export default function PublishPage() {
       </main>
     );
   }
-
-  const activeStore = myStores.find((s) => s.id === selectedStoreId);
 
   return (
     <main className="min-h-screen bg-slate-50 text-gray-900 p-6 pb-20 font-sans">
@@ -373,6 +403,25 @@ export default function PublishPage() {
                 </div>
               </div>
             </div>
+
+            {isStoreUnverified && (
+              <div className="mb-6 rounded-2xl bg-indigo-50/80 border border-indigo-200 p-4 text-xs text-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-black text-[#1a237e]">
+                    🛠️ Carga anticipada de catálogo ({preKycCurrent} de {preKycLimit} disponibles)
+                  </p>
+                  <span className="text-[10px] font-black uppercase bg-white border border-indigo-200 text-[#1a237e] px-2.5 py-0.5 rounded-full">
+                    Oculta hasta verificar
+                  </span>
+                </div>
+                <p className="text-slate-600 font-medium leading-relaxed">
+                  Podés ir cargando tus productos desde ahora para dejar tu tienda lista. Por
+                  seguridad de compradores y vendedores, tus publicaciones permanecerán ocultas al
+                  público hasta que aprobemos la verificación de identidad de{' '}
+                  <strong>{activeStore?.name}</strong>.
+                </p>
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-8">
               <div>
@@ -476,7 +525,6 @@ export default function PublishPage() {
                 </div>
               )}
 
-              {/* Modalidad de Entrega (Task 63B.2 — solo para productos físicos enviables) */}
               {type === 'PRODUCTO' && !isClassifiedCategory && (
                 <div>
                   <label className="mb-2.5 block text-sm font-bold text-gray-700 uppercase tracking-wide">
@@ -636,10 +684,14 @@ export default function PublishPage() {
 
               <button
                 type="submit"
-                disabled={isSubmitting || isUploading}
+                disabled={isSubmitting || isUploading || isPreKycLimitReached}
                 className="w-full bg-[#1a237e] hover:bg-[#121858] text-white font-black py-4 rounded-xl shadow-lg disabled:opacity-50 transition-transform hover:-translate-y-0.5 mt-6 text-lg"
               >
-                {isSubmitting ? 'Procesando...' : 'Publicar Ahora'}
+                {isSubmitting
+                  ? 'Procesando...'
+                  : isStoreUnverified
+                    ? 'Guardar en Catálogo (Pendiente de Verificación)'
+                    : 'Publicar Ahora'}
               </button>
             </form>
           </div>

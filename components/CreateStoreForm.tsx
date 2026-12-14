@@ -31,7 +31,7 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
-  // Billetera y campos bancarios
+  // Billetera y campos bancarios propios de la tienda
   const [savedAccounts, setSavedAccounts] = useState<SavedBankAccount[]>([]);
   const [paymentSourceMode, setPaymentSourceMode] = useState<'saved' | 'new'>('new');
   const [selectedBankAccountId, setSelectedBankAccountId] = useState<string>('');
@@ -43,8 +43,8 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
   const [saveToWallet, setSaveToWallet] = useState(true);
   const [bankAccountLabel, setBankAccountLabel] = useState('');
 
-  // Verificación de Identidad KYC (única vez en la cuenta)
-  const [requiresKycStep, setRequiresKycStep] = useState(true);
+  // Verificación de Identidad KYC (heredable en tiendas adicionales del mismo titular)
+  const [hasVerifiedIdentity, setHasVerifiedIdentity] = useState(false);
   const [checkingKycStatus, setCheckingKycStatus] = useState(true);
   const [cuil, setCuil] = useState('');
   const [dniFront, setDniFront] = useState<File | null>(null);
@@ -95,13 +95,15 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
 
         if (storesRes.ok) {
           const existingStores: any[] = await storesRes.json();
-          const alreadySubmittedKyc =
+          const inheritedOrVerified =
             Array.isArray(existingStores) &&
-            existingStores.some((s) => Boolean(s.hasKycDocuments));
-          setRequiresKycStep(!alreadySubmittedKyc);
+            existingStores.some((s) =>
+              Boolean(s.canInheritIdentityForNewStore || s.isMerchantVerified || s.hasKycDocuments)
+            );
+          setHasVerifiedIdentity(inheritedOrVerified);
         }
       } catch {
-        // Mantiene requiresKycStep en true por seguridad
+        // Por defecto mantiene el bloque de carga KYC disponible sin bloquear creación
       } finally {
         setCheckingKycStatus(false);
       }
@@ -144,7 +146,7 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
 
     if (!hasValidPaymentSource) {
       nextErrors.payment =
-        'Elegí una cuenta guardada o ingresá un CBU/CVU de 22 dígitos (o un Alias de 6 a 20 caracteres).';
+        'Elegí una cuenta guardada o ingresá un CBU/CVU de 22 dígitos (o un Alias de 6 a 20 caracteres) propio de esta tienda.';
     }
 
     if (paymentSourceMode === 'new' && saveToWallet && !holderName.trim()) {
@@ -152,15 +154,17 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
     }
 
     const cleanIdentityDigits = cuil.replace(/\D/g, '');
-    if (requiresKycStep) {
+    const partialKycSelected = Boolean(dniFront || selfie || dniBack);
+
+    if (partialKycSelected) {
       if (cleanIdentityDigits.length < 7 || cleanIdentityDigits.length > 11) {
         nextErrors.cuil = 'Ingresá tu DNI (7-8 dígitos) o CUIT/CUIL (11 dígitos) sin guiones.';
       }
       if (!dniFront) {
-        nextErrors.dniFront = 'Subí o capturá la foto del frente de tu DNI.';
+        nextErrors.dniFront = 'Subí o capturá el frente de tu DNI para completar el envío.';
       }
       if (!selfie) {
-        nextErrors.selfie = 'Subí o capturá una foto de tu rostro para validar tu identidad.';
+        nextErrors.selfie = 'Subí o capturá una foto de tu rostro para completar el envío.';
       }
     }
 
@@ -176,10 +180,9 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
       let kycDniFrontUrl: string | undefined;
       let kycDniBackUrl: string | undefined;
       let kycSelfieUrl: string | undefined;
-      let kycOcrPassed = false;
       let kycFallbackReason: string | undefined;
 
-      if (requiresKycStep && dniFront && selfie) {
+      if (!hasVerifiedIdentity && dniFront && selfie) {
         setSubmitStatusLabel('Subiendo documentación de identidad de forma segura...');
         const [frontUrl, selfieUrl, backUrl] = await Promise.all([
           uploadKycEvidenceFile(dniFront, 'dni_front'),
@@ -193,11 +196,9 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
 
         setSubmitStatusLabel('Verificando legibilidad del documento...');
         const ocrOk = await validateDocumentOCR(dniFront, cleanIdentityDigits);
-        kycOcrPassed = ocrOk;
-
         if (!ocrOk) {
           kycFallbackReason =
-            'OCR automático no concluyó con certeza (iluminación/cámara). Derivado a cola de revisión manual.';
+            'Guía OCR: imagen con baja nitidez o reflejo. Derivada a revisión manual.';
         }
       }
 
@@ -215,8 +216,9 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
               kycDniFrontUrl,
               kycDniBackUrl,
               kycSelfieUrl,
-              kycOcrPassed,
               kycFallbackReason,
+              termsAccepted: true,
+              termsVersion: '1.0',
             }
           : {
               name: newStoreName.trim(),
@@ -234,8 +236,9 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
               kycDniFrontUrl,
               kycDniBackUrl,
               kycSelfieUrl,
-              kycOcrPassed,
               kycFallbackReason,
+              termsAccepted: true,
+              termsVersion: '1.0',
             };
 
       const res = await authFetch(`${API_BASE}/stores`, {
@@ -247,20 +250,17 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
       const data = await res.json();
 
       if (res.ok) {
-        if (data.kycReviewStatus === 'PENDING_MANUAL_REVIEW') {
-          toast.info(
-            'Tu tienda ya está creada. Nuestro equipo revisará manualmente tu DNI y selfie en breve.',
-            'Tienda creada · Verificación en curso'
+        if (data.inheritedIdentity || data.kycReviewStatus === 'VERIFIED') {
+          toast.success(
+            '¡Tienda creada! Heredamos tu identidad ya verificada y configuramos los datos propios de tu nueva tienda.'
           );
         } else {
-          toast.success('¡Tu perfil comercial quedó creado y verificado!');
+          toast.info(
+            'Podés ir armando tu tienda y cargando productos desde ahora; por seguridad se harán visibles al público al aprobar la verificación.',
+            'Tienda lista para preparar'
+          );
         }
         onSuccess(data);
-      } else if (res.status === 403 && data.error === 'KYC_REQUIRED') {
-        setRequiresKycStep(true);
-        toast.warning(
-          data.message || 'Necesitamos la foto de tu DNI y una selfie para habilitar tu tienda.'
-        );
       } else if (res.status === 403 && data.error?.includes('profesional')) {
         toast.warning(data.error, 'Perfil Profesional requerido');
         window.location.assign('/profile/edit');
@@ -308,10 +308,18 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
       <h2 className="text-2xl font-black text-[#1a237e] text-center mb-1.5">
         Crear Perfil Comercial
       </h2>
-      <p className="text-slate-500 mb-6 max-w-md text-center font-medium text-sm leading-relaxed">
-        Configurá tu tienda y tus datos de cobro. Si no subís logo, mostraremos un avatar limpio con
-        tus iniciales.
+      <p className="text-slate-500 mb-5 max-w-md text-center font-medium text-sm leading-relaxed">
+        {hasVerifiedIdentity
+          ? 'Tu identidad personal ya está verificada. Completá los datos y medio de cobro propios de esta nueva tienda.'
+          : 'Armá tu tienda y cargá tus productos desde ahora. Por seguridad de compradores y vendedores, se mostrarán al público al aprobarse la verificación.'}
       </p>
+
+      {hasVerifiedIdentity && (
+        <div className="w-full max-w-lg mb-5 rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-900 font-medium leading-relaxed">
+          <strong>✓ Identidad personal ya verificada:</strong> no necesitás volver a enviar tu
+          DNI ni selfie para esta tienda adicional.
+        </div>
+      )}
 
       <form onSubmit={handleCreateStore} noValidate className="w-full max-w-lg text-left space-y-5">
         {/* Nombre de Tienda */}
@@ -362,7 +370,7 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
           </select>
         </div>
 
-        {/* Datos Bancarios / Cuenta de Cobro */}
+        {/* Datos Bancarios / Cuenta de Cobro de la Tienda */}
         <StoreBankFields
           savedAccounts={savedAccounts}
           paymentSourceMode={paymentSourceMode}
@@ -387,24 +395,31 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
           onClearError={clearFieldError}
         />
 
-        {/* Verificación de Identidad KYC (única vez) */}
-        {requiresKycStep && (
-          <KycBiometricStep
-            cuil={cuil}
-            onCuilChange={setCuil}
-            dniFront={dniFront}
-            onDniFrontChange={setDniFront}
-            dniBack={dniBack}
-            onDniBackChange={setDniBack}
-            selfie={selfie}
-            onSelfieChange={setSelfie}
-            errors={{
-              cuil: fieldErrors.cuil,
-              dniFront: fieldErrors.dniFront,
-              selfie: fieldErrors.selfie,
-            }}
-            onClearError={clearFieldError}
-          />
+        {/* Verificación de Identidad KYC (opcional al crear para poder armar catálogo sin trabas) */}
+        {!hasVerifiedIdentity && (
+          <div className="space-y-2">
+            <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 leading-relaxed">
+              Podés crear tu tienda ahora mismo sin adjuntar documentos todavía (tendrá un tope de
+              hasta 20 publicaciones ocultas al público hasta verificar) o subir DNI y selfie ya para
+              dejar lista la validación.
+            </p>
+            <KycBiometricStep
+              cuil={cuil}
+              onCuilChange={setCuil}
+              dniFront={dniFront}
+              onDniFrontChange={setDniFront}
+              dniBack={dniBack}
+              onDniBackChange={setDniBack}
+              selfie={selfie}
+              onSelfieChange={setSelfie}
+              errors={{
+                cuil: fieldErrors.cuil,
+                dniFront: fieldErrors.dniFront,
+                selfie: fieldErrors.selfie,
+              }}
+              onClearError={clearFieldError}
+            />
+          </div>
         )}
 
         <button
@@ -413,8 +428,8 @@ export default function CreateStoreForm({ onSuccess, onCancel, canCancel }: Crea
           className="w-full bg-[#1a237e] hover:bg-[#121858] disabled:bg-slate-400 text-white font-black py-4 rounded-xl shadow-lg transition-all mt-2"
         >
           {isSubmittingStore
-            ? submitStatusLabel || 'Validando y creando tienda...'
-            : 'Crear Tienda y Comenzar a Vender 🚀'}
+            ? submitStatusLabel || 'Guardando tienda...'
+            : 'Crear Tienda y Preparar Catálogo 🚀'}
         </button>
 
         {canCancel && onCancel && (
