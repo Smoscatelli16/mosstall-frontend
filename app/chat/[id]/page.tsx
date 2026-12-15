@@ -1,11 +1,12 @@
 // app/chat/[id]/page.tsx
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import MandatoryReviewModal from '../../../components/MandatoryReviewModal';
 import { useToast } from '../../../components/ui/ToastProvider';
+import { API_BASE, authFetch, clearSession, getAccessToken } from '../../../lib/authSession';
 
 type User = {
   id: string;
@@ -18,6 +19,22 @@ type Message = {
   content: string;
   createdAt: string;
   sender: { id: string; name: string | null };
+};
+
+type TransactionSecurityDetail = {
+  id: string;
+  state: string;
+  requiresDeliveryPin?: boolean;
+  deliveryPin?: string | null;
+  deliveryPinVerifiedAt?: string | null;
+  shipment?: {
+    id: string;
+    status: string;
+    trackingNumber?: string | null;
+    dispatchStatus?: string;
+    distanceKm?: number | null;
+    shippingCost?: number;
+  } | null;
 };
 
 type ChatRoomData = {
@@ -47,6 +64,7 @@ export default function ChatRoomPage() {
   const transactionId = (params?.id || params?.transactionId) as string;
 
   const [chatData, setChatData] = useState<ChatRoomData | null>(null);
+  const [txSecurity, setTxSecurity] = useState<TransactionSecurityDetail | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState('');
   const [loading, setLoading] = useState(true);
@@ -56,6 +74,9 @@ export default function ChatRoomPage() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [deliveryPinInput, setDeliveryPinInput] = useState('');
+  const [pinErrorText, setPinErrorText] = useState<string | null>(null);
+
   const [showDisputeModal, setShowDisputeModal] = useState(false);
   const [disputeReason, setDisputeReason] = useState('');
 
@@ -65,19 +86,22 @@ export default function ChatRoomPage() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const handleSessionExpired = (showToastNotice = true) => {
-    if (showToastNotice) {
-      toast.warning(
-        'Por motivos de seguridad, debés iniciar sesión nuevamente.',
-        'Tu sesión ha expirado'
-      );
-    }
-    localStorage.removeItem('token');
-    router.push('/login');
-  };
+  const handleSessionExpired = useCallback(
+    (showToastNotice = true) => {
+      if (showToastNotice) {
+        toast.warning(
+          'Por motivos de seguridad, debés iniciar sesión nuevamente.',
+          'Tu sesión ha expirado'
+        );
+      }
+      clearSession();
+      router.push('/login');
+    },
+    [router, toast]
+  );
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
+    const token = getAccessToken();
     if (!token) {
       router.push('/login');
       return;
@@ -90,17 +114,51 @@ export default function ChatRoomPage() {
     }
   }, [router]);
 
-  const initChat = async () => {
-    const token = localStorage.getItem('token');
+  const loadTransactionSecurity = useCallback(async (txId: string) => {
+    try {
+      const res = await authFetch(
+        `${API_BASE}/transactions/${encodeURIComponent(txId)}`,
+        {},
+        { redirectOnAuthFailure: false }
+      );
+      if (res.ok) {
+        const detail: TransactionSecurityDetail = await res.json();
+        setTxSecurity(detail);
+      }
+    } catch {
+      // Mantiene datos actuales si falla el refresco puntual
+    }
+  }, []);
+
+  const loadMessages = useCallback(
+    async (roomId: string) => {
+      try {
+        const res = await authFetch(
+          `${API_BASE}/chat/room/${encodeURIComponent(roomId)}/messages`,
+          {},
+          { redirectOnAuthFailure: false }
+        );
+        if (res.status === 403 || res.status === 401) {
+          handleSessionExpired(false);
+          return;
+        }
+        if (res.ok) setMessages(await res.json());
+      } catch (e) {
+        console.error(e);
+      }
+    },
+    [handleSessionExpired]
+  );
+
+  const initChat = useCallback(async () => {
+    const token = getAccessToken();
     if (!token) return;
 
     try {
-      const res = await fetch(
-        `https://mosstall-desa-production.up.railway.app/api/chat/${transactionId}`,
-        {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${token}` },
-        }
+      const res = await authFetch(
+        `${API_BASE}/chat/${encodeURIComponent(transactionId)}`,
+        { method: 'GET' },
+        { redirectOnAuthFailure: false }
       );
 
       if (res.status === 403 || res.status === 401) {
@@ -120,13 +178,16 @@ export default function ChatRoomPage() {
       }
 
       setChatData(room);
-      await loadMessages(room.id, token);
+      await Promise.all([
+        loadMessages(room.id),
+        room.transaction?.id ? loadTransactionSecurity(room.transaction.id) : Promise.resolve(),
+      ]);
     } catch (err: any) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [transactionId, handleSessionExpired, loadMessages, loadTransactionSecurity]);
 
   useEffect(() => {
     if (transactionId) void initChat();
@@ -134,25 +195,7 @@ export default function ChatRoomPage() {
       setError('Error de Ruta: No se encuentra el ID.');
       setLoading(false);
     }
-  }, [transactionId, router, params]);
-
-  const loadMessages = async (roomId: string, token: string) => {
-    try {
-      const res = await fetch(
-        `https://mosstall-desa-production.up.railway.app/api/chat/room/${roomId}/messages`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-      if (res.status === 403 || res.status === 401) {
-        handleSessionExpired(false);
-        return;
-      }
-      if (res.ok) setMessages(await res.json());
-    } catch (e) {
-      console.error(e);
-    }
-  };
+  }, [transactionId, params, initChat]);
 
   useEffect(() => {
     if (!chatData) return;
@@ -164,11 +207,13 @@ export default function ChatRoomPage() {
     }
 
     const interval = setInterval(() => {
-      const token = localStorage.getItem('token');
-      if (token) void loadMessages(chatData.id, token);
-    }, 3000);
+      void loadMessages(chatData.id);
+      if (chatData.transaction?.id) {
+        void loadTransactionSecurity(chatData.transaction.id);
+      }
+    }, 3500);
     return () => clearInterval(interval);
-  }, [chatData]);
+  }, [chatData, loadMessages, loadTransactionSecurity]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -178,20 +223,23 @@ export default function ChatRoomPage() {
     e.preventDefault();
     if (!newMessage.trim() || !chatData) return;
     setSending(true);
-    const token = localStorage.getItem('token');
     try {
-      const res = await fetch('https://mosstall-desa-production.up.railway.app/api/chat/message', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ chatRoomId: chatData.id, content: newMessage }),
-      });
+      const res = await authFetch(
+        `${API_BASE}/chat/message`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chatRoomId: chatData.id, content: newMessage }),
+        },
+        { redirectOnAuthFailure: false }
+      );
       if (res.status === 403 || res.status === 401) {
         handleSessionExpired(true);
         return;
       }
       if (res.ok) {
         setNewMessage('');
-        await loadMessages(chatData.id, token!);
+        await loadMessages(chatData.id);
       } else {
         toast.error('Error al enviar. Es posible que el chat esté cerrado.');
       }
@@ -209,11 +257,10 @@ export default function ChatRoomPage() {
       return;
     }
     setActionLoading(true);
-    const token = localStorage.getItem('token');
     try {
-      const res = await fetch('https://mosstall-desa-production.up.railway.app/api/chat/offer', {
+      const res = await authFetch(`${API_BASE}/chat/offer`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chatRoomId: chatData?.id,
           amount: offerAmount,
@@ -247,18 +294,14 @@ export default function ChatRoomPage() {
     if (!confirmed) return;
 
     setActionLoading(true);
-    const token = localStorage.getItem('token');
     try {
-      const res = await fetch(
-        `https://mosstall-desa-production.up.railway.app/api/transactions/${chatData.transaction.id}/simulate-payment`,
-        {
-          method: 'PATCH',
-          headers: { Authorization: `Bearer ${token}` },
-        }
+      const res = await authFetch(
+        `${API_BASE}/transactions/${encodeURIComponent(chatData.transaction.id)}/simulate-payment`,
+        { method: 'PATCH' }
       );
 
       if (res.ok) {
-        toast.success('Pago simulado con éxito. El comprador ya puede liberar los fondos.');
+        toast.success('Pago simulado con éxito.');
         void initChat();
       } else {
         toast.error('No se pudo simular el pago en el servidor.');
@@ -270,31 +313,48 @@ export default function ChatRoomPage() {
     }
   };
 
-  const handleConfirmDelivery = async () => {
+  const handleConfirmDeliveryWithPin = async () => {
     if (!chatData?.transaction) return;
+    const mustProvidePin = Boolean(txSecurity?.requiresDeliveryPin);
+
+    if (mustProvidePin && !/^\d{4}$/.test(deliveryPinInput.trim())) {
+      setPinErrorText('Ingresá el código PIN numérico de 4 dígitos.');
+      return;
+    }
+
+    setPinErrorText(null);
     setActionLoading(true);
-    const token = localStorage.getItem('token');
     try {
-      const res = await fetch(
-        `https://mosstall-desa-production.up.railway.app/api/transactions/${chatData.transaction.id}/confirm-delivery`,
-        {
-          method: 'PATCH',
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
+      const endpoint = mustProvidePin
+        ? `${API_BASE}/transactions/${encodeURIComponent(chatData.transaction.id)}/verify-pin`
+        : `${API_BASE}/transactions/${encodeURIComponent(chatData.transaction.id)}/confirm-delivery`;
+
+      const res = await authFetch(endpoint, {
+        method: mustProvidePin ? 'POST' : 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mustProvidePin ? { pin: deliveryPinInput.trim() } : {}),
+      });
+      const data = await res.json().catch(() => ({}));
+
       if (res.ok) {
         setShowConfirmModal(false);
+        setDeliveryPinInput('');
         setChatData({
           ...chatData,
           transaction: { ...chatData.transaction, state: 'FUNDS_RELEASED' },
         });
-        toast.success('Recepción confirmada y fondos liberados al vendedor.');
+        setTxSecurity((prev) =>
+          prev ? { ...prev, state: 'FUNDS_RELEASED', requiresDeliveryPin: false, deliveryPin: null } : prev
+        );
+        toast.success(data.message || 'Entrega confirmada y fondos liberados al vendedor.');
         window.dispatchEvent(new Event('forceReviewCheck'));
       } else {
-        toast.error('No se pudo liberar el pago.');
+        const msg = data.error || 'No se pudo validar la entrega.';
+        setPinErrorText(msg);
+        toast.error(msg);
       }
     } catch {
-      toast.error('Error de conexión al liberar el pago.');
+      toast.error('Error de conexión al confirmar la entrega.');
     } finally {
       setActionLoading(false);
     }
@@ -303,13 +363,12 @@ export default function ChatRoomPage() {
   const handleOpenDispute = async () => {
     if (!chatData?.transaction || disputeReason.trim().length < 20) return;
     setActionLoading(true);
-    const token = localStorage.getItem('token');
     try {
-      const res = await fetch(
-        `https://mosstall-desa-production.up.railway.app/api/transactions/${chatData.transaction.id}/dispute`,
+      const res = await authFetch(
+        `${API_BASE}/transactions/${encodeURIComponent(chatData.transaction.id)}/dispute`,
         {
           method: 'PATCH',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ reason: disputeReason.trim() }),
         }
       );
@@ -375,6 +434,9 @@ export default function ChatRoomPage() {
     isClosed = false;
   }
 
+  const buyerPin = isBuyerOrCreator ? txSecurity?.deliveryPin : null;
+  const requiresPin = Boolean(txSecurity?.requiresDeliveryPin);
+
   return (
     <main className="flex flex-col h-screen bg-slate-50 text-gray-900 font-sans relative">
       <MandatoryReviewModal />
@@ -433,7 +495,7 @@ export default function ChatRoomPage() {
       </header>
 
       <div className="bg-white border-b border-gray-200 p-3 shadow-sm">
-        <div className="container mx-auto max-w-4xl flex items-center justify-between gap-3 text-sm">
+        <div className="container mx-auto max-w-4xl space-y-2.5 text-sm">
           {!isTransaction ? (
             <div className="w-full flex items-center justify-between bg-purple-50 p-3 rounded-xl border border-purple-100">
               <div className="flex items-center gap-3">
@@ -469,7 +531,7 @@ export default function ChatRoomPage() {
             <div className="w-full flex justify-between items-center bg-yellow-50 p-3 rounded-xl border border-yellow-100 px-4">
               <div>
                 <span className="font-bold text-yellow-800 block">
-                  Acuerdo de pago por ${chatData.transaction.amount}
+                  Acuerdo de pago por ${Number(chatData.transaction.amount).toLocaleString('es-AR')}
                 </span>
                 {isBuyerOrCreator && (
                   <span className="text-xs text-yellow-600">Asegura tu pago para avanzar.</span>
@@ -496,33 +558,86 @@ export default function ChatRoomPage() {
               </div>
             </div>
           ) : (
-            <div className="flex justify-between items-center w-full px-2">
-              <span className="text-gray-600 font-bold text-sm">
-                🛡️ Dinero protegido en fideicomiso.
-              </span>
-              {isBuyerOrCreator ? (
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmModal(true)}
-                    className="bg-green-600 hover:bg-green-700 text-white text-xs px-4 py-2 rounded-lg font-bold shadow transition-colors"
-                  >
-                    Liberar Dinero
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowDisputeModal(true)}
-                    className="text-[#d50000] hover:text-red-800 text-xs font-bold px-2 transition-colors"
-                  >
-                    Problema
-                  </button>
-                </div>
-              ) : (
-                <span className="bg-blue-50 text-[#1a237e] text-xs font-black px-3 py-1.5 rounded-lg border border-blue-100">
-                  ENTREGA EL PRODUCTO
+            <>
+              <div className="flex flex-wrap justify-between items-center gap-2 w-full px-2">
+                <span className="text-gray-700 font-bold text-xs sm:text-sm">
+                  🛡️ Dinero protegido en fideicomiso.
                 </span>
+                {isBuyerOrCreator ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPinErrorText(null);
+                        setDeliveryPinInput(buyerPin || '');
+                        setShowConfirmModal(true);
+                      }}
+                      className="bg-green-600 hover:bg-green-700 text-white text-xs px-4 py-2 rounded-lg font-bold shadow transition-colors"
+                    >
+                      {requiresPin ? '🔐 Confirmar Recepción con PIN' : 'Liberar Dinero'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowDisputeModal(true)}
+                      className="text-[#d50000] hover:text-red-800 text-xs font-bold px-2 transition-colors"
+                    >
+                      Problema
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    {requiresPin ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinErrorText(null);
+                          setDeliveryPinInput('');
+                          setShowConfirmModal(true);
+                        }}
+                        className="bg-[#1a237e] hover:bg-[#121858] text-white text-xs font-black px-3.5 py-2 rounded-lg shadow-xs transition-colors"
+                      >
+                        🔑 Ingresar PIN de Entrega
+                      </button>
+                    ) : (
+                      <span className="bg-blue-50 text-[#1a237e] text-xs font-black px-3 py-1.5 rounded-lg border border-blue-100">
+                        ENTREGA EL PRODUCTO
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Tarjeta exclusiva del comprador con su PIN de entrega de 4 dígitos (Task 66.2) */}
+              {isBuyerOrCreator && buyerPin && (
+                <div className="rounded-2xl bg-indigo-50 border border-indigo-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="text-xs text-slate-700">
+                    <p className="font-black text-[#1a237e]">
+                      🔐 Tu PIN personal de entrega (solo visible para vos)
+                    </p>
+                    <p className="text-slate-600 font-medium mt-0.5">
+                      Entregá este código de 4 dígitos únicamente al recibir tu producto conforme.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-xl font-black tracking-[0.35em] bg-white text-[#1a237e] border-2 border-[#1a237e]/20 px-4 py-1.5 rounded-xl select-all">
+                      {buyerPin}
+                    </span>
+                  </div>
+                </div>
               )}
-            </div>
+
+              {txSecurity?.shipment?.trackingNumber && (
+                <div className="px-2 text-[11px] font-bold text-slate-500 flex items-center justify-between">
+                  <span>
+                    🚚 Envío Neo Mandados • Tracking:{' '}
+                    <span className="font-mono text-slate-800">
+                      {txSecurity.shipment.trackingNumber}
+                    </span>
+                  </span>
+                  <span>Estado: {txSecurity.shipment.status}</span>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -589,21 +704,49 @@ export default function ChatRoomPage() {
 
       {showConfirmModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm">
-          <div className="bg-white border border-gray-100 rounded-3xl p-8 max-w-md w-full shadow-2xl">
-            <h3 className="text-2xl font-black text-gray-900 mb-2">✅ Confirmar Recepción</h3>
-            <p className="text-gray-600 text-sm mb-6">
-              ¿Estás seguro de que recibiste el producto o servicio conforme a lo acordado? Al
-              confirmar, los fondos retenidos se liberarán en la cuenta del vendedor y no habrá
-              vuelta atrás.
+          <div className="bg-white border border-gray-100 rounded-3xl p-8 max-w-md w-full shadow-2xl space-y-4">
+            <h3 className="text-2xl font-black text-gray-900">
+              {requiresPin ? '🔐 Validar PIN de Entrega' : '✅ Confirmar Recepción'}
+            </h3>
+            <p className="text-gray-600 text-sm leading-relaxed">
+              {requiresPin
+                ? 'Ingresá el PIN de 4 dígitos generado para esta compra. Al validarlo, la entrega quedará confirmada y los fondos del fideicomiso se liberarán al vendedor.'
+                : '¿Confirmás que recibiste el producto o servicio conforme a lo acordado? Los fondos retenidos se liberarán en la cuenta del vendedor.'}
             </p>
-            <div className="flex gap-3">
+
+            {requiresPin && (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-black uppercase text-slate-600">
+                  PIN de 4 dígitos
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={deliveryPinInput}
+                  onChange={(e) => {
+                    setDeliveryPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                    setPinErrorText(null);
+                  }}
+                  placeholder="0000"
+                  className="w-full bg-slate-50 border-2 border-slate-300 focus:border-[#1a237e] rounded-2xl p-4 text-center font-mono text-2xl font-black tracking-[0.4em] outline-none"
+                />
+                {pinErrorText && (
+                  <p className="text-xs font-bold text-[#d50000] text-center pt-1">
+                    {pinErrorText}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => void handleConfirmDelivery()}
-                disabled={actionLoading}
+                onClick={() => void handleConfirmDeliveryWithPin()}
+                disabled={actionLoading || (requiresPin && deliveryPinInput.length !== 4)}
                 className="flex-1 px-4 py-3 bg-green-600 hover:bg-green-700 text-white font-black rounded-xl shadow disabled:opacity-50"
               >
-                {actionLoading ? '⏳ Procesando...' : 'Sí, Liberar Dinero'}
+                {actionLoading ? '⏳ Validando...' : 'Confirmar y Liberar'}
               </button>
               <button
                 type="button"

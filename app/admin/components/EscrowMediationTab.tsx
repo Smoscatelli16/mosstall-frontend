@@ -7,8 +7,16 @@ import { API_BASE, EscrowOperation } from '../types';
 import { authFetch } from '../../../lib/authSession';
 import { useToast } from '../../../components/ui/ToastProvider';
 
+type EscrowOperationWithDispatch = EscrowOperation & {
+  shipment?: (NonNullable<EscrowOperation['shipment']> & {
+    dispatchStatus?: 'NOT_APPLICABLE' | 'DISPATCH_PENDING' | 'DISPATCHED' | 'DISPATCH_FAILED';
+    dispatchAttempts?: number;
+    dispatchLastError?: string | null;
+  }) | null;
+};
+
 type Props = {
-  operations: EscrowOperation[];
+  operations: EscrowOperationWithDispatch[];
   filter: 'ACTIVE' | 'DISPUTED' | 'PAID_HELD' | 'CLOSED';
   onFilterChange: (next: 'ACTIVE' | 'DISPUTED' | 'PAID_HELD' | 'CLOSED') => void;
   onRefresh: () => Promise<void>;
@@ -40,6 +48,7 @@ export default function EscrowMediationTab({
   const [confirmWord, setConfirmWord] = useState('');
   const [operatorNote, setOperatorNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [retryingShipmentId, setRetryingShipmentId] = useState<string | null>(null);
 
   const formatDateTime = (iso: string) =>
     new Date(iso).toLocaleString('es-AR', {
@@ -65,22 +74,55 @@ export default function EscrowMediationTab({
     setCriticalModal({ isOpen: false, type: null, targetId: null, title: '', subtitle: '' });
   };
 
+  const handleRetryNeoMandadosDispatch = async (shipmentId: string) => {
+    setRetryingShipmentId(shipmentId);
+    try {
+      const res = await authFetch(
+        `${API_BASE}/admin/shipments/${encodeURIComponent(shipmentId)}/retry-dispatch`,
+        { method: 'POST' }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'No se pudo reintentar el despacho logístico.');
+      }
+      toast.success(
+        data.trackingNumber
+          ? `Despacho confirmado. Tracking: ${data.trackingNumber}`
+          : data.message || 'Despacho procesado correctamente.'
+      );
+      await onRefresh();
+    } catch (err: any) {
+      toast.error(err?.message || 'Error al reintentar el despacho a Neo Mandados.');
+      await onRefresh();
+    } finally {
+      setRetryingShipmentId(null);
+    }
+  };
+
+  const isAssistedDelivery = criticalModal.type === 'ASSISTED_DELIVERY';
+  const isNoteValid = !isAssistedDelivery || operatorNote.trim().length >= 10;
+
   const executeCriticalOperation = async () => {
     if (!criticalModal.type || !criticalModal.targetId) return;
     if (confirmWord !== 'CONFIRMAR') return;
+    if (!isNoteValid) {
+      toast.warning(
+        'Ingresá una nota justificativa de al menos 10 caracteres para el cierre asistido sin PIN.'
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {
-      const isDelivery = criticalModal.type === 'ASSISTED_DELIVERY';
-      const url = isDelivery
-        ? `${API_BASE}/admin/shipments/${criticalModal.targetId}/confirm-delivery`
-        : `${API_BASE}/admin/escrow/${criticalModal.targetId}/resolve`;
+      const url = isAssistedDelivery
+        ? `${API_BASE}/admin/shipments/${encodeURIComponent(criticalModal.targetId)}/confirm-delivery`
+        : `${API_BASE}/admin/escrow/${encodeURIComponent(criticalModal.targetId)}/resolve`;
 
-      const body = isDelivery
+      const body = isAssistedDelivery
         ? {
             confirmOperatorAction: true,
             releaseEscrow: true,
-            note: operatorNote.trim() || undefined,
+            note: operatorNote.trim(),
           }
         : {
             action: criticalModal.type === 'ESCROW_RELEASE' ? 'FUNDS_RELEASED' : 'REFUNDED',
@@ -97,7 +139,7 @@ export default function EscrowMediationTab({
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error(data.details || data.error || 'Error ejecutando acción.');
+      if (!res.ok) throw new Error(data.error || 'Error ejecutando acción.');
 
       toast.success(data.message || 'Operación ejecutada correctamente.');
       closeModal();
@@ -150,6 +192,14 @@ export default function EscrowMediationTab({
         <div className="space-y-5">
           {operations.map((tx) => {
             const isClosed = tx.state === 'FUNDS_RELEASED' || tx.state === 'REFUNDED';
+            const dispatchStatus = tx.shipment?.dispatchStatus;
+            const canRetryDispatch =
+              Boolean(tx.shipment) &&
+              !isClosed &&
+              tx.shipment?.status !== 'DELIVERED' &&
+              (dispatchStatus === 'DISPATCH_FAILED' ||
+                (dispatchStatus === 'DISPATCH_PENDING' && !tx.shipment?.trackingNumber));
+
             return (
               <div
                 key={tx.id}
@@ -221,26 +271,70 @@ export default function EscrowMediationTab({
                     </div>
 
                     {tx.shipment ? (
-                      <div className="p-3.5 rounded-2xl bg-blue-50/60 border border-blue-100">
-                        <div className="flex justify-between items-center">
+                      <div className="p-3.5 rounded-2xl bg-blue-50/60 border border-blue-100 space-y-2">
+                        <div className="flex justify-between items-center gap-1 flex-wrap">
                           <p className="text-[10px] font-black text-[#1a237e] uppercase">
                             Logística Neo Mandados
                           </p>
-                          <span className="text-[11px] font-black px-2 py-0.5 rounded bg-white text-[#1a237e] border border-blue-200">
-                            {tx.shipment.status}
-                          </span>
+                          <div className="flex items-center gap-1">
+                            {dispatchStatus && (
+                              <span
+                                className={`text-[10px] font-black px-2 py-0.5 rounded border ${
+                                  dispatchStatus === 'DISPATCHED'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : dispatchStatus === 'DISPATCH_FAILED'
+                                      ? 'bg-red-50 text-[#d50000] border-red-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                {dispatchStatus}
+                              </span>
+                            )}
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded bg-white text-[#1a237e] border border-blue-200">
+                              {tx.shipment.status}
+                            </span>
+                          </div>
                         </div>
-                        <p className="text-xs text-gray-700 mt-1">
+
+                        <p className="text-xs text-gray-700">
                           Tracking:{' '}
                           <span className="font-mono font-bold">
                             {tx.shipment.trackingNumber || 'Pendiente de despacho'}
                           </span>
+                          {typeof tx.shipment.dispatchAttempts === 'number' &&
+                            tx.shipment.dispatchAttempts > 0 && (
+                              <span className="text-[11px] text-gray-500">
+                                {' '}
+                                ({tx.shipment.dispatchAttempts} intento/s)
+                              </span>
+                            )}
                         </p>
-                        <p className="text-xs text-gray-600 mt-1">
+
+                        {tx.shipment.dispatchLastError && (
+                          <p className="text-[11px] font-semibold text-[#d50000] bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                            ⚠️ {tx.shipment.dispatchLastError}
+                          </p>
+                        )}
+
+                        <p className="text-xs text-gray-600">
                           Destino: {tx.shipment.destinationAddress.street}{' '}
                           {tx.shipment.destinationAddress.number || ''} (
                           {tx.shipment.destinationAddress.city})
                         </p>
+
+                        {canRetryDispatch && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRetryNeoMandadosDispatch(tx.shipment!.id)}
+                            disabled={retryingShipmentId === tx.shipment!.id}
+                            className="w-full py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black transition-colors disabled:opacity-50"
+                          >
+                            {retryingShipmentId === tx.shipment!.id
+                              ? 'Reintentando despacho...'
+                              : '↻ Reintentar Despacho Neo Mandados'}
+                          </button>
+                        )}
+
                         {tx.shipment.status !== 'DELIVERED' && !isClosed && (
                           <button
                             type="button"
@@ -248,11 +342,11 @@ export default function EscrowMediationTab({
                               openCriticalModal(
                                 'ASSISTED_DELIVERY',
                                 tx.shipment!.id,
-                                'Confirmación Logística Asistida',
-                                'Marcará el envío como DELIVERED y liberará atómicamente los fondos al vendedor.'
+                                'Confirmación Logística Asistida (Sin PIN)',
+                                'Caso excepcional: marcará el envío como DELIVERED y liberará los fondos al vendedor con nota obligatoria.'
                               )
                             }
-                            className="mt-2.5 w-full py-2 px-3 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white text-xs font-black transition-colors"
+                            className="w-full py-2 px-3 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white text-xs font-black transition-colors"
                           >
                             🚚 Confirmar Entrega Asistida + Liberar
                           </button>
@@ -349,21 +443,32 @@ export default function EscrowMediationTab({
 
             <div className="bg-red-50 border border-red-100 rounded-2xl p-3.5 text-xs text-gray-700 mb-4">
               Esta operación ejecuta una transición atómica en el Fideicomiso y queda asentada de
-              forma permanente en <strong>TransactionHistory</strong>.
+              forma inmutable en <strong>TransactionHistory</strong> y <strong>AdminAuditLog</strong>.
             </div>
 
             <div className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
-                  Observación de auditoría (opcional)
+                  {isAssistedDelivery
+                    ? 'Nota justificativa obligatoria (mínimo 10 caracteres) *'
+                    : 'Observación de auditoría (opcional)'}
                 </label>
                 <input
                   type="text"
                   value={operatorNote}
                   onChange={(e) => setOperatorNote(e.target.value)}
-                  placeholder="Ej. Comprobante verificado en chat / entrega confirmada por soporte"
+                  placeholder={
+                    isAssistedDelivery
+                      ? 'Ej. Comprobante de entrega firmado verificado con comprador por WhatsApp'
+                      : 'Ej. Comprobante verificado en chat / entrega confirmada por soporte'
+                  }
                   className="w-full bg-slate-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#1a237e]"
                 />
+                {isAssistedDelivery && operatorNote.trim().length > 0 && !isNoteValid && (
+                  <p className="text-[11px] font-bold text-[#d50000] mt-1">
+                    Escribí al menos 10 caracteres detallando el motivo del cierre sin PIN.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -393,9 +498,9 @@ export default function EscrowMediationTab({
               <button
                 type="button"
                 onClick={() => void executeCriticalOperation()}
-                disabled={confirmWord !== 'CONFIRMAR' || submitting}
+                disabled={confirmWord !== 'CONFIRMAR' || !isNoteValid || submitting}
                 className={`flex-1 py-3 rounded-xl font-black text-sm text-white transition-colors ${
-                  confirmWord === 'CONFIRMAR' && !submitting
+                  confirmWord === 'CONFIRMAR' && isNoteValid && !submitting
                     ? 'bg-[#d50000] hover:bg-red-700'
                     : 'bg-gray-300 cursor-not-allowed'
                 }`}
