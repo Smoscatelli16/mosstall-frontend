@@ -1,6 +1,8 @@
 // app/dashboard/components/DashboardModals.tsx
 "use client";
 
+import PosDigitalModal from './PosDigitalModal';
+
 interface DashboardModalsProps {
   // Modal Reseña
   isReviewModalOpen: boolean;
@@ -65,6 +67,8 @@ export default function DashboardModals({
   onCloseStockModal,
   onConfirmStockUpdate,
 }: DashboardModalsProps) {
+  const trimmedDisputeLen = disputeReason.trim().length;
+
   return (
     <>
       {/* Modal de Reseña */}
@@ -101,6 +105,7 @@ export default function DashboardModals({
               ))}
             </div>
             <textarea
+              maxLength={800}
               className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-gray-900 font-medium focus:ring-2 focus:ring-[#1a237e] outline-none mb-6 h-28 resize-none shadow-inner"
               placeholder="Escribe un comentario sobre tu experiencia..."
               value={comment}
@@ -110,7 +115,8 @@ export default function DashboardModals({
               <button
                 type="button"
                 onClick={onCloseReviewModal}
-                className="flex-1 py-3 rounded-xl border border-gray-200 text-gray-600 font-bold hover:bg-gray-50"
+                disabled={isSubmittingReview}
+                className="flex-1 py-3 rounded-xl border border-gray-200 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50"
               >
                 Cancelar
               </button>
@@ -118,7 +124,7 @@ export default function DashboardModals({
                 type="button"
                 onClick={onSubmitReview}
                 disabled={isSubmittingReview}
-                className="flex-1 py-3 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white font-black shadow-md flex justify-center items-center"
+                className="flex-1 py-3 rounded-xl bg-[#1a237e] hover:bg-[#121858] disabled:opacity-50 text-white font-black shadow-md flex justify-center items-center"
               >
                 {isSubmittingReview ? <span className="animate-spin">⏳</span> : 'Enviar Reseña'}
               </button>
@@ -127,67 +133,16 @@ export default function DashboardModals({
         </div>
       )}
 
-      {/* Modal POS Digital */}
-      {isPosModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="bg-white border border-gray-100 p-8 rounded-[2rem] w-full max-w-md shadow-2xl relative animate-in fade-in zoom-in duration-200">
-            <button
-              type="button"
-              onClick={onClosePosModal}
-              className="absolute top-5 right-5 text-gray-400 hover:text-[#d50000] font-black text-xl"
-            >
-              ×
-            </button>
-            <div className="text-center mb-6">
-              <h2 className="text-2xl font-black text-gray-900 mb-1">POS Digital 💲</h2>
-              <p className="text-sm font-medium text-gray-500">Genera un cobro presencial</p>
-            </div>
-            {posStep === 'INPUT' ? (
-              <div className="space-y-5">
-                <div>
-                  <label className="block text-xs text-gray-500 mb-2 font-bold uppercase tracking-wider">
-                    MONTO A COBRAR ($)
-                  </label>
-                  <input
-                    type="number"
-                    className="w-full bg-slate-50 border border-gray-200 rounded-xl p-4 text-[#1a237e] text-2xl font-black focus:ring-2 focus:ring-[#1a237e] outline-none text-center shadow-inner"
-                    value={posAmount}
-                    onChange={(e) => onPosAmountChange(e.target.value)}
-                    placeholder="0.00"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={onGeneratePayment}
-                  className="w-full py-4 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white font-black shadow-lg mt-2 text-lg transition-transform hover:-translate-y-0.5"
-                >
-                  Generar QR de Pago ➜
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center animate-in slide-in-from-right duration-300">
-                <div className="bg-white p-4 rounded-2xl mb-6 shadow-md border border-gray-100">
-                  <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-                      posPaymentUrl || ''
-                    )}`}
-                    alt="QR de Pago"
-                    className="w-52 h-52"
-                  />
-                </div>
-                <a
-                  href={posPaymentUrl || '#'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-4 rounded-xl bg-[#1a237e] hover:bg-[#121858] text-white font-black shadow-lg text-center block mb-2 transition-transform hover:-translate-y-0.5"
-                >
-                  🔗 Abrir Link de Pago
-                </a>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Modal POS Digital con QR */}
+      <PosDigitalModal
+        isOpen={isPosModalOpen}
+        step={posStep}
+        amount={posAmount}
+        paymentUrl={posPaymentUrl}
+        onAmountChange={onPosAmountChange}
+        onClose={onClosePosModal}
+        onGeneratePayment={onGeneratePayment}
+      />
 
       {/* Modal de Disputa */}
       {disputeTxId && (
@@ -199,11 +154,17 @@ export default function DashboardModals({
               nuestro equipo revisa el caso.
             </p>
             <textarea
+              maxLength={1000}
               value={disputeReason}
               onChange={(e) => onDisputeReasonChange(e.target.value)}
               placeholder="Ej: El producto llegó dañado o no coincide con lo publicado..."
               className="w-full bg-slate-50 border border-gray-200 rounded-xl p-3.5 text-sm outline-none focus:border-[#d50000] h-28 resize-none"
             />
+            {trimmedDisputeLen > 0 && trimmedDisputeLen < 20 && (
+              <p className="text-[11px] font-bold text-[#d50000]">
+                Faltan {20 - trimmedDisputeLen} caracteres para habilitar el envío.
+              </p>
+            )}
             <div className="flex gap-3">
               <button
                 type="button"
@@ -215,7 +176,8 @@ export default function DashboardModals({
               <button
                 type="button"
                 onClick={onConfirmDispute}
-                className="flex-1 py-3 rounded-xl bg-[#d50000] hover:bg-[#b30000] text-white font-black text-sm"
+                disabled={trimmedDisputeLen < 20}
+                className="flex-1 py-3 rounded-xl bg-[#d50000] hover:bg-[#b30000] disabled:opacity-50 text-white font-black text-sm"
               >
                 Abrir Disputa
               </button>
@@ -239,6 +201,7 @@ export default function DashboardModals({
               <input
                 type="number"
                 min="0"
+                max="100000"
                 value={stockInputValue}
                 onChange={(e) => onStockInputChange(e.target.value)}
                 className="w-full bg-slate-50 border border-gray-200 rounded-xl p-3.5 text-xl font-black text-[#1a237e] text-center outline-none focus:border-[#1a237e]"

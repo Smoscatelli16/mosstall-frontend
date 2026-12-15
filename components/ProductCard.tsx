@@ -78,21 +78,22 @@ export default function ProductCard({ product }: { product: Product }) {
       href={`/product/${product.id}`}
       className="block rounded-2xl bg-white shadow-sm overflow-hidden border border-slate-200 hover:border-[#1a237e] transition-all duration-300 hover:shadow-xl hover:-translate-y-1 active:scale-[0.98] active:opacity-90 flex flex-col h-full group cursor-pointer"
     >
-      {/* Contenedor de Imagen */}
-      <div className="h-52 bg-slate-50 flex items-center justify-center relative shrink-0 overflow-hidden">
+      {/* Contenedor de Imagen optimizado para 4G móvil (Task 67.5) */}
+      <div className="aspect-[4/3] sm:aspect-auto sm:h-52 bg-slate-50 flex items-center justify-center relative shrink-0 overflow-hidden">
         {mainImage ? (
           <img
             src={mainImage}
             alt={product.title}
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+            fetchPriority="low"
+            className="w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-105"
           />
         ) : (
           <span className="text-4xl filter grayscale opacity-20 text-black">{typeIcon}</span>
         )}
 
-        {/* Insignia temporal de novedad: estrictamente primeras 48 horas desde createdAt (Task 64.3) */}
+        {/* Insignia temporal de novedad: estrictamente primeras 48 horas desde createdAt */}
         {isRecentBadgeVisible && (
           <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white rounded-md shadow-sm bg-[#d50000] z-10">
             RECIÉN AGREGADO

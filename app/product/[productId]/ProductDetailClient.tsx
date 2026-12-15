@@ -14,20 +14,26 @@ import { CurrencyCode, formatProductPrice } from '../../../lib/currency';
 import { DeliveryMode, isClassifiedListing } from '../../../lib/categoryTree';
 import { API_BASE, getAccessToken, getStoredUser } from '../../../lib/authSession';
 
+const decodeJwtUserId = (token: string): string | null => {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded));
+    return typeof payload?.userId === 'string' ? payload.userId : null;
+  } catch {
+    return null;
+  }
+};
+
 const getCurrentUserIdSafe = (): string | null => {
   if (typeof window === 'undefined') return null;
   const stored = getStoredUser();
   if (stored?.id) return stored.id;
   const token = getAccessToken();
   if (!token) return null;
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    const payload = JSON.parse(atob(parts[1]));
-    return payload.userId || null;
-  } catch {
-    return null;
-  }
+  return decodeJwtUserId(token);
 };
 
 const resolveBreadcrumbs = (product: Product): CategoryBreadcrumbItem[] => {
@@ -112,8 +118,15 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
         setLoading(true);
         setError(null);
 
+        const token = getAccessToken();
+        const headers: Record<string, string> = {};
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+
         const response = await fetch(`${API_BASE}/products/${encodeURIComponent(productId)}`, {
           signal: controller.signal,
+          headers,
         });
 
         if (!response.ok) {
@@ -195,6 +208,10 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   });
 
   const isOwner = currentUserId === product.store?.owner?.id;
+  const isOwnerPreview = Boolean(
+    (product as Product & { isOwnerPreview?: boolean }).isOwnerPreview ||
+      (isOwner && product.store?.isMerchantVerified === false)
+  );
   const visibleStoreName = product.store?.name || product.store?.owner?.name || 'Tienda Oficial';
   const storeLogoUrl = product.store?.logoUrl;
   const storeId = product.store?.id || product.storeId;
@@ -221,6 +238,17 @@ export default function ProductDetailClient({ initialProduct, productId }: Produ
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-16">
       <main className="container mx-auto px-4 py-4 md:py-6 max-w-6xl">
+        {isOwnerPreview && (
+          <div className="mb-4 rounded-2xl bg-indigo-50 border border-indigo-200 px-4 py-3 text-xs text-slate-800 flex items-center gap-2.5">
+            <span className="text-base leading-none">🔒</span>
+            <p className="font-medium leading-relaxed">
+              <strong>Vista previa privada del titular:</strong> esta publicación ya está guardada en
+              tu catálogo y se hará visible al público apenas aprobemos la verificación de tu
+              tienda.
+            </p>
+          </div>
+        )}
+
         {/* Breadcrumb Multinivel Clickeable */}
         <nav
           aria-label="Categoría del producto"

@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ConfirmActionModal from '../../../components/ConfirmActionModal';
 import { CurrencyCode, formatProductPrice } from '../../../lib/currency';
-import { buildWhatsAppDirectUrl } from '../../../lib/categoryTree';
 import { API_BASE, authFetch, getAccessToken } from '../../../lib/authSession';
 import { Product, TransactionResponse } from './types';
 
@@ -50,6 +49,7 @@ export default function ProductPurchasePanel({
   const [purchaseMessage, setPurchaseMessage] = useState('');
   const [isPurchasing, setIsPurchasing] = useState(false);
   const [isRedirecting, setIsRedirecting] = useState(false);
+  const [isLoadingWhatsapp, setIsLoadingWhatsapp] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingPurchaseAction>(null);
 
   useEffect(() => {
@@ -89,15 +89,54 @@ export default function ProductPurchasePanel({
     ? formatProductPrice(product.price * safeQuantity, productCurrency)
     : priceDisplay;
 
-  const publicUrl = `https://mosstall-frontend.vercel.app/product/${encodeURIComponent(product.id)}`;
-  const rawWhatsAppUrl = buildWhatsAppDirectUrl({
-    rawPhone: product.store?.contactPhone,
-    productTitle: product.title,
-    formattedPrice: priceDisplay,
-    productUrl: publicUrl,
-  });
-  const whatsAppUrl =
-    rawWhatsAppUrl && rawWhatsAppUrl.startsWith('https://wa.me/') ? rawWhatsAppUrl : null;
+  const storeMeta = product.store as
+    | (NonNullable<Product['store']> & { hasWhatsappContact?: boolean })
+    | null
+    | undefined;
+
+  const hasWhatsappAvailable = Boolean(
+    storeMeta?.hasWhatsappContact ?? storeMeta?.contactPhone
+  );
+
+  // TASK 67.3: Resuelve el enlace de WhatsApp bajo demanda vía endpoint protegido con rate limiting y LeadEvent
+  const handleOpenWhatsAppLead = async () => {
+    if (isLoadingWhatsapp) return;
+    setIsLoadingWhatsapp(true);
+    setPurchaseMessage('');
+
+    try {
+      const token = getAccessToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch(
+        `${API_BASE}/products/${encodeURIComponent(product.id)}/whatsapp-lead`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ source: 'PRODUCT_PURCHASE_PANEL' }),
+        }
+      );
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || typeof data.whatsappUrl !== 'string') {
+        setPurchaseMessage(
+          `Error: ${data.error || 'No se pudo iniciar el contacto por WhatsApp.'}`
+        );
+        return;
+      }
+
+      if (data.whatsappUrl.startsWith('https://wa.me/')) {
+        window.open(data.whatsappUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch {
+      setPurchaseMessage('Error de conexión al abrir WhatsApp.');
+    } finally {
+      setIsLoadingWhatsapp(false);
+    }
+  };
 
   const requestPurchase = () => {
     if (isPurchasing || isRedirecting) return;
@@ -235,16 +274,16 @@ export default function ProductPurchasePanel({
       <div className="space-y-2.5 mb-5">
         {isClassified ? (
           <>
-            {whatsAppUrl ? (
-              <a
-                href={whatsAppUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 px-4 rounded-xl text-base shadow-md shadow-emerald-600/20 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
+            {hasWhatsappAvailable ? (
+              <button
+                type="button"
+                onClick={() => void handleOpenWhatsAppLead()}
+                disabled={isLoadingWhatsapp}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black py-3.5 px-4 rounded-xl text-base shadow-md shadow-emerald-600/20 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
               >
                 <span>💬</span>
-                <span>Contactar por WhatsApp</span>
-              </a>
+                <span>{isLoadingWhatsapp ? 'Conectando...' : 'Contactar por WhatsApp'}</span>
+              </button>
             ) : (
               <a
                 href="#preguntas-publicacion"

@@ -1,4 +1,6 @@
 // lib/reverseGeocode.ts
+import { API_BASE } from './authSession';
+
 export interface ReverseGeocodeAddress {
   street: string;
   number: string;
@@ -9,8 +11,8 @@ export interface ReverseGeocodeAddress {
 }
 
 /**
- * Resuelve calle, altura, localidad, provincia y código postal a partir de coordenadas GPS
- * utilizando OpenStreetMap Nominatim en español.
+ * TASK 67.2: Resuelve calle, altura, localidad, provincia y código postal a través del
+ * proxy backend (/api/geo/reverse) con caché TTL y rate limiting, sin exponer el cliente a Nominatim.
  */
 export const reverseGeocodeCoordinates = async (
   latitude: number,
@@ -21,12 +23,12 @@ export const reverseGeocodeCoordinates = async (
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  const timeoutId = setTimeout(() => controller.abort(), 7000);
 
   try {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+    const url = `${API_BASE}/geo/reverse?lat=${encodeURIComponent(
       latitude
-    )}&lon=${encodeURIComponent(longitude)}&accept-language=es&addressdetails=1`;
+    )}&lon=${encodeURIComponent(longitude)}`;
 
     const res = await fetch(url, {
       signal: controller.signal,
@@ -38,36 +40,22 @@ export const reverseGeocodeCoordinates = async (
     if (!res.ok) return null;
 
     const data = await res.json();
-    const addr = data?.address;
-    if (!addr || typeof addr !== 'object') return null;
+    if (!data || typeof data !== 'object') return null;
 
-    const street =
-      addr.road ||
-      addr.pedestrian ||
-      addr.footway ||
-      addr.residential ||
-      addr.neighbourhood ||
-      addr.suburb ||
-      '';
-
-    const number = addr.house_number ? String(addr.house_number).trim() : '';
-
-    const city =
-      addr.city ||
-      addr.town ||
-      addr.village ||
-      addr.municipality ||
-      addr.county ||
-      'Posadas';
-
-    const province = addr.state || 'Misiones';
-    const zipCode = addr.postcode ? String(addr.postcode).trim() : '';
+    const street = typeof data.street === 'string' ? data.street.trim() : '';
+    const number = typeof data.number === 'string' ? data.number.trim() : '';
+    const city = typeof data.city === 'string' && data.city.trim() ? data.city.trim() : 'Posadas';
+    const province =
+      typeof data.province === 'string' && data.province.trim()
+        ? data.province.trim()
+        : 'Misiones';
+    const zipCode = typeof data.zipCode === 'string' ? data.zipCode.trim() : '';
 
     return {
-      street: String(street).trim(),
+      street,
       number,
-      city: String(city).trim(),
-      province: String(province).trim(),
+      city,
+      province,
       zipCode,
       hasHouseNumber: Boolean(number),
     };
