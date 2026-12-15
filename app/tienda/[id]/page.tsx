@@ -4,6 +4,12 @@ import { Metadata } from 'next';
 import Link from 'next/link';
 import StoreAvatar from '../../../components/StoreAvatar';
 import ShareButton from '../../../components/ShareButton';
+import {
+  buildStoreJsonLd,
+  resolveServerApiBase,
+  sanitizeImageUrl,
+  serializeJsonLdSafe,
+} from '../../../lib/seoJsonLd';
 import StoreCatalogClient from './StoreCatalogClient';
 
 type ProfessionalProfile = {
@@ -56,36 +62,6 @@ type StoreData = {
   products: any[];
 };
 
-const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL || 'https://mosstall-frontend.vercel.app'
-)
-  .trim()
-  .replace(/\/$/, '');
-
-const resolveServerApiBase = (): string => {
-  const raw = (
-    process.env.NEXT_PUBLIC_API_URL || 'https://mosstall-desa-production.up.railway.app/api'
-  )
-    .trim()
-    .replace(/\/$/, '');
-  return raw.endsWith('/api') ? raw : `${raw}/api`;
-};
-
-const sanitizeImageUrl = (raw?: string | null): string | null => {
-  if (!raw || typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (/^https?:\/\/.+/i.test(trimmed) || /^\/[^/]/.test(trimmed)) {
-    return trimmed;
-  }
-  return null;
-};
-
-const serializeJsonLdSafe = (payload: Record<string, unknown>): string =>
-  JSON.stringify(payload)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026');
-
 const API_BASE_SERVER = resolveServerApiBase();
 
 // Deduplicado por request entre generateMetadata y StorePage mediante React cache()
@@ -136,7 +112,7 @@ export async function generateMetadata({
     ? store.description.substring(0, 160)
     : `Explorá el catálogo de ${store.name} con compra protegida en Mission Vende.`;
 
-  const safeLogo = sanitizeImageUrl(store.logoUrl);
+  const safeLogo = sanitizeImageUrl(store.logoUrl, { absolute: true });
 
   return {
     title,
@@ -192,40 +168,22 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
   const locationLabel = `${city}, ${province}`;
   const recentReviews = store.owner?.reviewsReceived || [];
   const safeBannerUrl = sanitizeImageUrl(store.bannerUrl);
-  const safeLogoUrl = sanitizeImageUrl(store.logoUrl);
   const safeCertifications = (profProfile?.certifications || [])
     .slice(0, 4)
     .map((url) => sanitizeImageUrl(url))
     .filter((url): url is string => Boolean(url));
 
-  // TASK 69.1: Schema.org Store / LocalBusiness solo para tiendas verificadas (sin datos privados)
-  const storeJsonLd = store.isMerchantVerified
-    ? {
-        '@context': 'https://schema.org',
-        '@type': 'Store',
-        name: store.name,
-        url: `${SITE_URL}/tienda/${encodeURIComponent(store.id)}`,
-        description:
-          store.description?.slice(0, 260) ||
-          `Catálogo oficial de ${store.name} con Compra Protegida en Mission Vende.`,
-        ...(safeLogoUrl ? { image: safeLogoUrl } : {}),
-        address: {
-          '@type': 'PostalAddress',
-          addressLocality: city,
-          addressRegion: province,
-          addressCountry: 'AR',
-        },
-        ...(reviewsCount > 0 && ratingAvg > 0
-          ? {
-              aggregateRating: {
-                '@type': 'AggregateRating',
-                ratingValue: Number(ratingAvg.toFixed(1)),
-                reviewCount: reviewsCount,
-              },
-            }
-          : {}),
-      }
-    : null;
+  const storeJsonLd = buildStoreJsonLd({
+    id: store.id,
+    name: store.name,
+    description: store.description,
+    logoUrl: store.logoUrl,
+    isMerchantVerified: store.isMerchantVerified,
+    city,
+    province,
+    ratingAvg,
+    reviewsCount,
+  });
 
   // Proyección explícita de campos públicos antes de serializar hacia Client Component
   const safeProducts = Array.isArray(store.products)
