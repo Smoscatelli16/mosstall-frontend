@@ -10,6 +10,7 @@ import InventoryList from './components/InventoryList';
 import NotificationList from './components/NotificationList';
 import NeedsTab from './components/NeedsTab';
 import StoresTab from './components/StoresTab';
+import StoreLeadsAnalyticsCard from './components/StoreLeadsAnalyticsCard';
 import DashboardModals from './components/DashboardModals';
 import MandatoryReviewModal from '../../components/MandatoryReviewModal';
 import { useToast } from '../../components/ui/ToastProvider';
@@ -46,7 +47,9 @@ const resolveCurrentUserId = (token: string): string | null => {
   try {
     const parts = token.split('.');
     if (parts.length === 3) {
-      const payload = JSON.parse(atob(parts[1]));
+      const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+      const payload = JSON.parse(atob(padded));
       return payload.userId || null;
     }
   } catch {
@@ -241,11 +244,9 @@ export default function DashboardPage() {
     const loadProgressive = async () => {
       if (!hydratedFromCache) setLoading(true);
 
-      // 1. Ruta crítica mínima para habilitar el panel (métricas, compras/ventas y tiendas)
       await Promise.all([fetchDashboard(), fetchMyStores()]);
       setLoading(false);
 
-      // 2. Carga diferida en segundo plano para pestañas secundarias sin saturar la DB
       void Promise.all([fetchChats(), fetchMyProducts(), fetchMyNeeds()]);
     };
 
@@ -840,11 +841,14 @@ export default function DashboardPage() {
           )}
 
           {hasCommercialProfile && activeTab === 'tiendas' && (
-            <StoresTab
-              stores={myStores}
-              linkingStoreId={linkingStoreId}
-              onLinkMercadoPago={(storeId) => void handleLinkMercadoPago(storeId)}
-            />
+            <>
+              <StoresTab
+                stores={myStores}
+                linkingStoreId={linkingStoreId}
+                onLinkMercadoPago={(storeId) => void handleLinkMercadoPago(storeId)}
+              />
+              <StoreLeadsAnalyticsCard stores={myStores} />
+            </>
           )}
 
           {(activeTab === 'preguntas' || activeTab === 'mensajes') && (
@@ -860,7 +864,6 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Modales Corporativos Desacoplados */}
       <DashboardModals
         isReviewModalOpen={isReviewModalOpen}
         reviewProductTitle={reviewProductTitle}

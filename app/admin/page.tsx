@@ -15,14 +15,15 @@ import EscrowMediationTab from './components/EscrowMediationTab';
 import KycAuditTab from './components/KycAuditTab';
 import IntelligenceTab from './components/IntelligenceTab';
 import WithdrawalsTab, { WithdrawalRequestItem } from './components/WithdrawalsTab';
+import AccountingExportTab from './components/AccountingExportTab';
 import { authFetch, clearSession, getAccessToken } from '../../lib/authSession';
 
 export default function AdminOperationsConsolePage() {
   const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<'escrow' | 'kyc' | 'withdrawals' | 'intelligence'>(
-    'escrow'
-  );
+  const [activeTab, setActiveTab] = useState<
+    'escrow' | 'kyc' | 'withdrawals' | 'intelligence' | 'accounting'
+  >('escrow');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -171,7 +172,7 @@ export default function AdminOperationsConsolePage() {
               Consola de Operaciones MossTall
             </h1>
             <p className="text-sm text-gray-500 font-medium">
-              Auditoría KYC comercial, mediación del fideicomiso, arrepentimientos e inteligencia territorial
+              Auditoría KYC comercial, mediación del fideicomiso, contabilidad SAS e inteligencia territorial
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -257,6 +258,16 @@ export default function AdminOperationsConsolePage() {
             ↩️ Arrepentimientos Res. 424/2020 ({withdrawals.length})
           </button>
           <button
+            onClick={() => setActiveTab('accounting')}
+            className={`pb-3 px-5 text-sm font-black border-b-[3px] whitespace-nowrap transition-colors ${
+              activeTab === 'accounting'
+                ? 'border-emerald-700 text-emerald-700'
+                : 'border-transparent text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            📑 Contabilidad SAS (CSV / XLSX)
+          </button>
+          <button
             onClick={() => setActiveTab('intelligence')}
             className={`pb-3 px-5 text-sm font-black border-b-[3px] whitespace-nowrap transition-colors ${
               activeTab === 'intelligence'
@@ -298,6 +309,8 @@ export default function AdminOperationsConsolePage() {
             onRefresh={loadWithdrawals}
           />
         )}
+
+        {activeTab === 'accounting' && <AccountingExportTab />}
 
         {activeTab === 'intelligence' && intelligence && (
           <IntelligenceTab

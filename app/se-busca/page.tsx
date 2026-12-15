@@ -9,6 +9,7 @@ import { API_BASE, authFetch, getAccessToken } from '../../lib/authSession';
 import { parseCurrencyInput } from '../../lib/currency';
 import NeedCreateForm from './components/NeedCreateForm';
 import MyNeedsSection, { MyNeedItem } from './components/MyNeedsSection';
+import HunterAlertsBanner from './components/HunterAlertsBanner';
 
 interface NeedListing {
   id: string;
@@ -252,6 +253,8 @@ function MercadoInversoContent() {
           }}
           onSubmit={handleCreateNeed}
         />
+
+        <HunterAlertsBanner />
 
         <MyNeedsSection
           items={myNeeds}

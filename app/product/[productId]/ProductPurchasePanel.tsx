@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ConfirmActionModal from '../../../components/ConfirmActionModal';
+import ShareButton from '../../../components/ShareButton';
 import { CurrencyCode, formatProductPrice } from '../../../lib/currency';
 import { API_BASE, authFetch, getAccessToken } from '../../../lib/authSession';
 import { useCart } from '../../../providers/CartProvider';
@@ -283,17 +284,25 @@ export default function ProductPurchasePanel({
 
   if (isOwner) {
     return (
-      <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-center mb-5 space-y-2">
+      <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-center mb-5 space-y-2.5">
         <p className="text-[#1a237e] font-black text-sm">Esta es tu publicación</p>
         <p className="text-xs text-[#1a237e]/75 font-medium">
           No puedes comprar tu propio producto.
         </p>
-        <Link
-          href={`/product/${encodeURIComponent(product.id)}/edit`}
-          className="inline-block px-4 py-1.5 rounded-lg bg-[#1a237e] text-white text-xs font-black hover:bg-[#121858]"
-        >
-          ✏️ Editar publicación
-        </Link>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Link
+            href={`/product/${encodeURIComponent(product.id)}/edit`}
+            className="inline-block px-4 py-2 rounded-xl bg-[#1a237e] text-white text-xs font-black hover:bg-[#121858]"
+          >
+            ✏️ Editar publicación
+          </Link>
+          <ShareButton
+            title={product.title}
+            text={`Mirá "${product.title}" (${priceDisplay}) en Mission Vende`}
+            path={`/product/${encodeURIComponent(product.id)}`}
+            label="Compartir"
+          />
+        </div>
       </div>
     );
   }
@@ -437,6 +446,14 @@ export default function ProductPurchasePanel({
             {isRedirecting ? 'Enviando...' : 'Contratar servicio'}
           </button>
         )}
+
+        <ShareButton
+          title={product.title}
+          text={`Mirá "${product.title}" (${priceDisplay}) en Mission Vende`}
+          path={`/product/${encodeURIComponent(product.id)}`}
+          label="Compartir publicación"
+          className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs transition-colors"
+        />
 
         {purchaseMessage && (
           <div

@@ -3,6 +3,7 @@ import { cache } from 'react';
 import { Metadata } from 'next';
 import Link from 'next/link';
 import StoreAvatar from '../../../components/StoreAvatar';
+import ShareButton from '../../../components/ShareButton';
 import StoreCatalogClient from './StoreCatalogClient';
 
 type ProfessionalProfile = {
@@ -55,6 +56,12 @@ type StoreData = {
   products: any[];
 };
 
+const SITE_URL = (
+  process.env.NEXT_PUBLIC_SITE_URL || 'https://mosstall-frontend.vercel.app'
+)
+  .trim()
+  .replace(/\/$/, '');
+
 const resolveServerApiBase = (): string => {
   const raw = (
     process.env.NEXT_PUBLIC_API_URL || 'https://mosstall-desa-production.up.railway.app/api'
@@ -72,6 +79,12 @@ const sanitizeImageUrl = (raw?: string | null): string | null => {
   }
   return null;
 };
+
+const serializeJsonLdSafe = (payload: Record<string, unknown>): string =>
+  JSON.stringify(payload)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
 
 const API_BASE_SERVER = resolveServerApiBase();
 
@@ -174,15 +187,45 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
     store.effectiveTotalReviews ?? store.totalReviews ?? store.owner?.totalReviews ?? 0
   );
   const salesCount = Number(store.effectiveTotalSales ?? store.totalSales ?? 0);
-  const locationLabel = store.address
-    ? `${store.address.city}, ${store.address.province}`
-    : 'Misiones, Argentina';
+  const city = store.address?.city || 'Posadas';
+  const province = store.address?.province || 'Misiones';
+  const locationLabel = `${city}, ${province}`;
   const recentReviews = store.owner?.reviewsReceived || [];
   const safeBannerUrl = sanitizeImageUrl(store.bannerUrl);
+  const safeLogoUrl = sanitizeImageUrl(store.logoUrl);
   const safeCertifications = (profProfile?.certifications || [])
     .slice(0, 4)
     .map((url) => sanitizeImageUrl(url))
     .filter((url): url is string => Boolean(url));
+
+  // TASK 69.1: Schema.org Store / LocalBusiness solo para tiendas verificadas (sin datos privados)
+  const storeJsonLd = store.isMerchantVerified
+    ? {
+        '@context': 'https://schema.org',
+        '@type': 'Store',
+        name: store.name,
+        url: `${SITE_URL}/tienda/${encodeURIComponent(store.id)}`,
+        description:
+          store.description?.slice(0, 260) ||
+          `Catálogo oficial de ${store.name} con Compra Protegida en Mission Vende.`,
+        ...(safeLogoUrl ? { image: safeLogoUrl } : {}),
+        address: {
+          '@type': 'PostalAddress',
+          addressLocality: city,
+          addressRegion: province,
+          addressCountry: 'AR',
+        },
+        ...(reviewsCount > 0 && ratingAvg > 0
+          ? {
+              aggregateRating: {
+                '@type': 'AggregateRating',
+                ratingValue: Number(ratingAvg.toFixed(1)),
+                reviewCount: reviewsCount,
+              },
+            }
+          : {}),
+      }
+    : null;
 
   // Proyección explícita de campos públicos antes de serializar hacia Client Component
   const safeProducts = Array.isArray(store.products)
@@ -215,6 +258,13 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-sans">
+      {storeJsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: serializeJsonLdSafe(storeJsonLd) }}
+        />
+      )}
+
       <div className="relative w-full h-44 md:h-56 overflow-hidden bg-gradient-to-r from-[#1a237e] via-[#1e3a8a] to-[#0f172a]">
         <div className="absolute -top-24 -right-24 w-80 h-80 bg-white/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -left-24 w-72 h-72 bg-blue-400/15 rounded-full blur-2xl pointer-events-none" />
@@ -263,18 +313,27 @@ export default async function StorePage({ params }: { params: Promise<{ id: stri
                   {store.name}
                 </h1>
 
-                {store.owner?.id && (
-                  <Link
-                    href={`/profile/${store.owner.id}`}
-                    className="inline-flex items-center justify-center gap-2 bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-4 py-2 rounded-xl transition-colors text-xs font-bold text-slate-700 shrink-0"
-                  >
-                    <span className="text-slate-400">Titular:</span>
-                    <span className="text-[#1a237e] font-black">
-                      {store.owner.name || 'Ver perfil'}
-                    </span>
-                    <span>→</span>
-                  </Link>
-                )}
+                <div className="flex flex-wrap items-center justify-center md:justify-end gap-2 shrink-0">
+                  <ShareButton
+                    title={`${store.name} en Mission Vende`}
+                    text={`Mirá el catálogo de ${store.name} en Mission Vende`}
+                    path={`/tienda/${encodeURIComponent(store.id)}`}
+                    label="Compartir tienda"
+                  />
+
+                  {store.owner?.id && (
+                    <Link
+                      href={`/profile/${store.owner.id}`}
+                      className="inline-flex items-center justify-center gap-2 bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-4 py-2 rounded-xl transition-colors text-xs font-bold text-slate-700"
+                    >
+                      <span className="text-slate-400">Titular:</span>
+                      <span className="text-[#1a237e] font-black">
+                        {store.owner.name || 'Ver perfil'}
+                      </span>
+                      <span>→</span>
+                    </Link>
+                  )}
+                </div>
               </div>
 
               {store.description && (
