@@ -1,7 +1,7 @@
 // app/se-busca/page.tsx
 "use client";
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import posthog from 'posthog-js';
@@ -16,6 +16,7 @@ interface NeedListing {
   estimatedBudget: number | null;
   status: string;
   createdAt: string;
+  expiresAt?: string | null;
   user: {
     id: string;
     name: string | null;
@@ -24,6 +25,15 @@ interface NeedListing {
       province: string;
     }>;
   };
+}
+
+interface MyNeedItem {
+  id: string;
+  title: string;
+  status: 'OPEN' | 'FULFILLED' | 'CANCELLED' | 'EXPIRED';
+  estimatedBudget: number | null;
+  createdAt: string;
+  expiresAt?: string | null;
 }
 
 const INSPIRATION_CHIPS: Array<{
@@ -83,6 +93,8 @@ function MercadoInversoContent() {
   const initialQuery = searchParams.get('q') || '';
 
   const [needs, setNeeds] = useState<NeedListing[]>([]);
+  const [myNeeds, setMyNeeds] = useState<MyNeedItem[]>([]);
+  const [renewingId, setRenewingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -100,7 +112,7 @@ function MercadoInversoContent() {
     }
   }, [initialQuery]);
 
-  const fetchNeeds = async () => {
+  const fetchNeeds = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/needs`);
       if (!res.ok) throw new Error('Error al cargar las necesidades');
@@ -113,11 +125,50 @@ function MercadoInversoContent() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  const fetchMyNeeds = useCallback(async () => {
+    if (!getAccessToken()) return;
+    try {
+      const res = await authFetch(
+        `${API_BASE}/needs/mine`,
+        {},
+        { redirectOnAuthFailure: false }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setMyNeeds(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      // Ignorar si no hay sesión
+    }
+  }, []);
 
   useEffect(() => {
     void fetchNeeds();
-  }, []);
+    void fetchMyNeeds();
+  }, [fetchNeeds, fetchMyNeeds]);
+
+  const handleRenewNeed = async (needId: string) => {
+    setRenewingId(needId);
+    try {
+      const res = await authFetch(`${API_BASE}/needs/${encodeURIComponent(needId)}/renew`, {
+        method: 'PATCH',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast.success(data.message || 'Búsqueda reactivada por 30 días más.');
+        void fetchNeeds();
+        void fetchMyNeeds();
+      } else {
+        toast.error(data.error || 'No se pudo reactivar la búsqueda.');
+      }
+    } catch {
+      toast.error('Error de conexión al reactivar la búsqueda.');
+    } finally {
+      setRenewingId(null);
+    }
+  };
 
   const handleApplyChip = (chip: (typeof INSPIRATION_CHIPS)[number]) => {
     setSelectedChip(chip.label);
@@ -211,8 +262,9 @@ function MercadoInversoContent() {
       setDescription('');
       setBudgetInput('');
       setSelectedChip(null);
-      toast.success('¡Pedido publicado! Notificamos a comercios y vendedores locales.');
+      toast.success('¡Pedido publicado! Estará activo por 30 días en el tablón.');
       void fetchNeeds();
+      void fetchMyNeeds();
     } catch (err: any) {
       toast.error(err?.message || 'Error al publicar la necesidad.');
     } finally {
@@ -234,7 +286,6 @@ function MercadoInversoContent() {
   return (
     <div className="min-h-screen bg-slate-50 py-6 md:py-8 font-sans">
       <div className="container mx-auto px-4 max-w-6xl space-y-8">
-        {/* Hero Accionable + Publicación Rápida en Pantalla (Task 63B.3) */}
         <section className="rounded-3xl bg-white border border-slate-200/90 shadow-sm overflow-hidden">
           <div className="bg-gradient-to-r from-[#1a237e] via-[#1e3a8a] to-purple-900 p-6 md:p-8 text-white">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -257,7 +308,6 @@ function MercadoInversoContent() {
               envíen su propuesta directa.
             </p>
 
-            {/* 3 Pasos Compactos */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5 pt-5 border-t border-white/15 text-xs">
               <div className="bg-white/10 rounded-2xl p-3.5 border border-white/10">
                 <span className="font-black text-amber-300 block mb-0.5">1. Contás qué buscás</span>
@@ -284,7 +334,6 @@ function MercadoInversoContent() {
             </div>
           </div>
 
-          {/* Formulario Rápido Visible + Chips de Inspiración */}
           <div className="p-6 md:p-8 space-y-5">
             <div>
               <p className="text-xs font-black uppercase tracking-wider text-slate-500 mb-2.5">
@@ -372,7 +421,71 @@ function MercadoInversoContent() {
           </div>
         </section>
 
-        {/* Tablón de Pedidos Activos */}
+        {/* Mis Búsquedas + Reactivación en 1 clic tras 30 días (Task 68.4) */}
+        {myNeeds.length > 0 && (
+          <section className="bg-white rounded-3xl border border-slate-200 p-5 md:p-6 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-black text-slate-900">
+                Mis pedidos publicados ({myNeeds.length})
+              </h2>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Los pedidos sin actividad se archivan a los 30 días
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {myNeeds.map((item) => {
+                const canRenew = item.status === 'EXPIRED' || item.status === 'CANCELLED';
+                return (
+                  <div
+                    key={item.id}
+                    className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-black text-slate-900 truncate">{item.title}</p>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span
+                          className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                            item.status === 'OPEN'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : item.status === 'EXPIRED'
+                                ? 'bg-amber-100 text-amber-800'
+                                : item.status === 'FULFILLED'
+                                  ? 'bg-blue-100 text-[#1a237e]'
+                                  : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {item.status === 'OPEN'
+                            ? 'Activo'
+                            : item.status === 'EXPIRED'
+                              ? 'Archivado (30d)'
+                              : item.status === 'FULFILLED'
+                                ? 'Concretado'
+                                : 'Cancelado'}
+                        </span>
+                        <span className="text-[11px] text-slate-400 font-semibold">
+                          {formatRelativeTime(item.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {canRenew && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRenewNeed(item.id)}
+                        disabled={renewingId === item.id}
+                        className="shrink-0 px-3 py-2 rounded-xl bg-[#1a237e] hover:bg-[#121858] disabled:opacity-50 text-white font-black text-xs transition-colors"
+                      >
+                        {renewingId === item.id ? 'Reactivando...' : '🔄 Reactivar 30d'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         <section className="space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>

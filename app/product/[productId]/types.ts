@@ -37,6 +37,7 @@ export type StoreInfo = {
   totalReviews: number;
   totalSales: number;
   isMpConnected?: boolean;
+  hasWhatsappContact?: boolean;
   contactPhone?: string | null;
   address?: {
     city: string;
@@ -47,6 +48,15 @@ export type StoreInfo = {
 };
 
 export type ListingType = 'PRODUCTO' | 'SERVICIO' | 'INFOPRODUCTO';
+
+export type ProductVariant = {
+  id: string;
+  label: string;
+  sku?: string | null;
+  price?: number | null;
+  stock: number;
+  isActive?: boolean;
+};
 
 export type Question = {
   id: string;
@@ -78,6 +88,7 @@ export type Product = {
   mileage?: number | null;
   stock: number;
   soldCount?: number;
+  variants?: ProductVariant[];
   questions: Question[];
   categoryId?: string | null;
   category?: {

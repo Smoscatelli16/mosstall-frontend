@@ -5,6 +5,9 @@ import Link from 'next/link';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { usePathname } from 'next/navigation';
 import MandatoryReviewModal from './MandatoryReviewModal';
+import NotificationBell from './NotificationBell';
+import CartDrawer from './CartDrawer';
+import { useCart } from '../providers/CartProvider';
 import {
   API_BASE,
   authFetch,
@@ -16,6 +19,7 @@ import {
 
 export default function Navbar() {
   const pathname = usePathname();
+  const { totalUnits, setDrawerOpen } = useCart();
 
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isChecking, setIsChecking] = useState(true);
@@ -76,7 +80,9 @@ export default function Navbar() {
       } else {
         const parts = token.split('.');
         if (parts.length === 3) {
-          const payload = JSON.parse(atob(parts[1]));
+          const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+          const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+          const payload = JSON.parse(atob(padded));
           setCurrentUserId(payload.userId);
           setUserEmail(payload.email || null);
           if (typeof payload.isEmailVerified === 'boolean') {
@@ -229,6 +235,7 @@ export default function Navbar() {
   return (
     <>
       {mandatoryReview && <MandatoryReviewModal />}
+      <CartDrawer />
 
       <nav className="w-full bg-white shadow-sm border-b border-slate-200/80 sticky top-0 z-999">
         <div className="container mx-auto px-4 sm:px-6 max-w-7xl">
@@ -249,8 +256,7 @@ export default function Navbar() {
               />
             </Link>
 
-            <div className="flex items-center gap-2 sm:gap-3">
-              {/* Acceso visible en barra superior hacia Mercado Inverso (Task 63B.3) */}
+            <div className="flex items-center gap-2 sm:gap-2.5">
               <Link
                 href="/se-busca"
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black border transition-all shrink-0 ${
@@ -264,10 +270,28 @@ export default function Navbar() {
                 <span className="sm:hidden">Pedir</span>
               </Link>
 
+              {/* Botón de Carrito Multi-Producto por Tienda (Task 68.2) */}
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Abrir carrito"
+                className="relative h-9 w-9 rounded-full bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-[#1a237e] flex items-center justify-center transition-colors shrink-0"
+              >
+                <span className="text-base leading-none">🛒</span>
+                {totalUnits > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1a237e] text-white text-[10px] font-black flex items-center justify-center ring-2 ring-white">
+                    {totalUnits > 9 ? '9+' : totalUnits}
+                  </span>
+                )}
+              </button>
+
               {!isChecking && (
                 <>
                   {isLoggedIn ? (
-                    <div className="flex items-center gap-2.5 sm:gap-3">
+                    <div className="flex items-center gap-2 sm:gap-2.5">
+                      {/* Campana In-App + Web Push VAPID (Task 68.3) */}
+                      <NotificationBell />
+
                       <div className="relative hidden sm:block" ref={publishMenuRef}>
                         <button
                           onClick={() => setIsPublishMenuOpen(!isPublishMenuOpen)}
@@ -404,7 +428,6 @@ export default function Navbar() {
           </div>
         </div>
 
-        {/* Banner discreto de verificación de correo (Task 61A.3) */}
         {isLoggedIn && !isEmailVerified && (
           <div className="bg-amber-50 border-t border-amber-200 px-4 py-2 text-xs text-amber-900">
             <div className="container mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2">

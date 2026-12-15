@@ -10,9 +10,17 @@ const MP_PUBLIC_KEY = process.env.NEXT_PUBLIC_MP_PUBLIC_KEY || '';
 
 let mpInitialized = false;
 
-interface MercadoPagoBrickViewProps {
+export interface BrickCartLineItem {
   productId: string;
+  variantId?: string | null;
   quantity: number;
+}
+
+interface MercadoPagoBrickViewProps {
+  productId?: string;
+  variantId?: string | null;
+  quantity?: number;
+  items?: BrickCartLineItem[];
   amount: number;
   deliveryType: DeliveryType;
   addressId?: string;
@@ -24,12 +32,28 @@ interface MercadoPagoBrickViewProps {
   onPaymentError: (message: string) => void;
 }
 
-const buildIdempotencyKey = (productId: string, quantity: number) =>
-  `mv_${productId}_q${quantity}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+const buildScopeKey = (
+  productId: string | undefined,
+  variantId: string | null | undefined,
+  quantity: number,
+  items: BrickCartLineItem[] | undefined
+): string => {
+  if (Array.isArray(items) && items.length > 0) {
+    return items
+      .map((i) => `${i.productId}:${i.variantId || ''}:q${i.quantity}`)
+      .join('|');
+  }
+  return `${productId || 'item'}:${variantId || ''}:q${quantity}`;
+};
+
+const buildIdempotencyKey = (scopeKey: string) =>
+  `mv_${scopeKey.slice(0, 48)}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 export default function MercadoPagoBrickView({
   productId,
-  quantity,
+  variantId,
+  quantity = 1,
+  items,
   amount,
   deliveryType,
   addressId,
@@ -39,12 +63,24 @@ export default function MercadoPagoBrickView({
 }: MercadoPagoBrickViewProps) {
   const [sdkReady, setSdkReady] = useState(false);
   const [brickLoading, setBrickLoading] = useState(true);
-  const idempotencyKeyRef = useRef<string>(buildIdempotencyKey(productId, quantity));
 
-  // Regenera clave de idempotencia ante cambios de cantidad, monto o entrega
+  const scopeKey = useMemo(
+    () => buildScopeKey(productId, variantId, quantity, items),
+    [productId, variantId, quantity, items]
+  );
+
+  const totalUnits = useMemo(() => {
+    if (Array.isArray(items) && items.length > 0) {
+      return items.reduce((acc, i) => acc + (Number(i.quantity) || 1), 0);
+    }
+    return quantity;
+  }, [items, quantity]);
+
+  const idempotencyKeyRef = useRef<string>(buildIdempotencyKey(scopeKey));
+
   useEffect(() => {
-    idempotencyKeyRef.current = buildIdempotencyKey(productId, quantity);
-  }, [productId, quantity, amount, deliveryType, addressId]);
+    idempotencyKeyRef.current = buildIdempotencyKey(scopeKey);
+  }, [scopeKey, amount, deliveryType, addressId]);
 
   useEffect(() => {
     if (!MP_PUBLIC_KEY) {
@@ -99,6 +135,20 @@ export default function MercadoPagoBrickView({
     }
 
     const brickFormData = param?.formData || param;
+    const payloadBody =
+      Array.isArray(items) && items.length > 0
+        ? {
+            items: items.map((i) => ({
+              productId: i.productId,
+              variantId: i.variantId || null,
+              quantity: i.quantity,
+            })),
+          }
+        : {
+            productId,
+            variantId: variantId || null,
+            quantity,
+          };
 
     try {
       const res = await authFetch(
@@ -109,8 +159,7 @@ export default function MercadoPagoBrickView({
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            productId,
-            quantity,
+            ...payloadBody,
             deliveryType: deliveryType === 'SHIPPING' ? 'DELIVERY' : 'PICKUP',
             addressId,
             idempotencyKey: idempotencyKeyRef.current,
@@ -123,7 +172,7 @@ export default function MercadoPagoBrickView({
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        idempotencyKeyRef.current = buildIdempotencyKey(productId, quantity);
+        idempotencyKeyRef.current = buildIdempotencyKey(scopeKey);
         throw new Error(
           data.message ||
             data.mpStatusDetail ||
@@ -161,8 +210,8 @@ export default function MercadoPagoBrickView({
           </h3>
           <p className="text-[11px] text-slate-500">
             Monto total: ${formatARS(amount)}
-            {quantity > 1 ? ` (${quantity} unidades)` : ''} · Procesado con Mercado Pago sin salir
-            de Mission Vende
+            {totalUnits > 1 ? ` (${totalUnits} unidades)` : ''} · Procesado con Mercado Pago sin
+            salir de Mission Vende
           </p>
         </div>
         <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-blue-50 text-[#1a237e] border border-blue-100 shrink-0">
@@ -179,7 +228,7 @@ export default function MercadoPagoBrickView({
       {sdkReady && (
         <div className={brickLoading ? 'opacity-0 h-0 overflow-hidden' : 'opacity-100'}>
           <Payment
-            key={`${productId}-q${quantity}-${amount.toFixed(2)}`}
+            key={`${scopeKey}-${amount.toFixed(2)}`}
             initialization={initialization}
             customization={customization}
             onReady={() => setBrickLoading(false)}

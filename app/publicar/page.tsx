@@ -25,6 +25,7 @@ import {
 } from '../../lib/categoryTree';
 import CategorySelector from './components/CategorySelector';
 import VehicleSpecsSection from './components/VehicleSpecsSection';
+import ProductVariantsEditor, { VariantDraft } from './components/ProductVariantsEditor';
 
 type ProductCondition = 'NUEVO' | 'USADO';
 type StoreType = 'PRODUCT_STORE' | 'SERVICE_PROFESSIONAL' | 'DIGITAL_CREATOR';
@@ -88,6 +89,7 @@ export default function PublishPage() {
   const [currency, setCurrency] = useState<CurrencyCode>('ARS');
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>('BOTH');
   const [stock, setStock] = useState('1');
+  const [variants, setVariants] = useState<VariantDraft[]>([]);
 
   const [images, setImages] = useState<string[]>([]);
   const [isUploading, setIsUploading] = useState(false);
@@ -178,6 +180,7 @@ export default function PublishPage() {
         setCategoryId('');
         setSelectedCategoryName('');
         setSuggestedCategory('');
+        setVariants([]);
       }
     }
   };
@@ -284,8 +287,34 @@ export default function PublishPage() {
       return;
     }
 
+    const preparedVariants =
+      type === 'PRODUCTO' && !isClassifiedCategory && variants.length > 0
+        ? variants.map((v) => ({
+            label: v.label.trim(),
+            stock: parseInt(v.stock || '0', 10),
+            price: v.price.trim() ? Number(v.price) : null,
+            sku: v.sku.trim() || null,
+          }))
+        : undefined;
+
+    if (preparedVariants) {
+      const invalidVariant = preparedVariants.find(
+        (v) => !v.label || !Number.isInteger(v.stock) || v.stock < 0
+      );
+      if (invalidVariant) {
+        toast.warning('Revisá las variantes: cada opción debe tener etiqueta y stock válido.');
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
     const numStock = parseInt(stock, 10);
-    if (type === 'PRODUCTO' && !isClassifiedCategory && (!stock || numStock < 1)) {
+    if (
+      type === 'PRODUCTO' &&
+      !isClassifiedCategory &&
+      !preparedVariants &&
+      (!stock || numStock < 1)
+    ) {
       toast.warning('El stock disponible debe ser al menos 1.');
       setIsSubmitting(false);
       return;
@@ -301,6 +330,7 @@ export default function PublishPage() {
       categoryId,
       type,
       stock: type === 'PRODUCTO' ? (isClassifiedCategory ? 1 : numStock) : 1,
+      variants: preparedVariants,
       images,
       condition: type === 'PRODUCTO' && condition ? condition : null,
       brand: isVehicleCategory ? brand : null,
@@ -330,7 +360,9 @@ export default function PublishPage() {
           router.replace(`/product/${data.id}`);
         }
       } else {
-        toast.error(data.message || data.error || 'No se pudo crear la publicación. Verificá los datos.');
+        toast.error(
+          data.message || data.error || 'No se pudo crear la publicación. Verificá los datos.'
+        );
         setIsSubmitting(false);
       }
     } catch {
@@ -451,13 +483,28 @@ export default function PublishPage() {
                 </p>
               </div>
 
-              <ImageOrderUploader
-                label={getMediaLabel()}
-                images={images}
-                onChange={setImages}
-                onUploadingChange={setIsUploading}
-                disabled={isSubmitting}
-              />
+              <div className="space-y-3">
+                <ImageOrderUploader
+                  label={getMediaLabel()}
+                  images={images}
+                  onChange={setImages}
+                  onUploadingChange={setIsUploading}
+                  disabled={isSubmitting}
+                />
+
+                {/* Guía rápida de calidad visual (Task 68.4) */}
+                <div className="rounded-2xl bg-slate-50 border border-slate-200/90 p-3.5 text-xs text-slate-600">
+                  <p className="font-black text-slate-800 mb-1.5">
+                    📸 Consejos para vender más rápido en Posadas:
+                  </p>
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-medium">
+                    <li>• Usá fotos reales del producto con buena luz natural.</li>
+                    <li>• Elegí un fondo limpio y encuadrá el artículo completo.</li>
+                    <li>• Evitá capturas de pantalla o imágenes con textos recortados.</li>
+                    <li>• Subí al menos 2 ángulos (frente y detalle/etiqueta).</li>
+                  </ul>
+                </div>
+              </div>
 
               <CategorySelector
                 categories={categories}
@@ -507,7 +554,7 @@ export default function PublishPage() {
                     </div>
                   </div>
 
-                  {!isClassifiedCategory && (
+                  {!isClassifiedCategory && variants.length === 0 && (
                     <div>
                       <label className="mb-2 block text-sm font-bold text-gray-700 uppercase tracking-wide">
                         Stock Disponible
@@ -523,6 +570,10 @@ export default function PublishPage() {
                     </div>
                   )}
                 </div>
+              )}
+
+              {type === 'PRODUCTO' && !isClassifiedCategory && (
+                <ProductVariantsEditor variants={variants} onChange={setVariants} />
               )}
 
               {type === 'PRODUCTO' && !isClassifiedCategory && (

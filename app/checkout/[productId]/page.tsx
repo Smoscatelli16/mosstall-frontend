@@ -44,8 +44,10 @@ function CheckoutPageContent() {
   const searchParams = useSearchParams();
   const genericId = params?.productId as string;
   const rawQueryQty = searchParams.get('quantity');
+  const rawVariantId = searchParams.get('variantId') || null;
 
   const [checkoutData, setCheckoutData] = useState<CheckoutData | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(rawVariantId);
   const [classifiedInfo, setClassifiedInfo] = useState<ClassifiedRedirectInfo | null>(null);
   const [productDeliveryMode, setProductDeliveryMode] = useState<DeliveryMode>('BOTH');
   const [quantity, setQuantity] = useState<number>(1);
@@ -93,8 +95,11 @@ function CheckoutPageContent() {
       if (token) {
         const me = await fetchCurrentUserProfile(false);
         if (me && me.isProfileComplete === false) {
-          const nextPath = rawQueryQty
-            ? `/checkout/${genericId}?quantity=${encodeURIComponent(rawQueryQty)}`
+          const qs = new URLSearchParams();
+          if (rawQueryQty) qs.set('quantity', rawQueryQty);
+          if (rawVariantId) qs.set('variantId', rawVariantId);
+          const nextPath = qs.toString()
+            ? `/checkout/${genericId}?${qs.toString()}`
             : `/checkout/${genericId}`;
           router.replace(`/onboarding/profile?next=${encodeURIComponent(nextPath)}`);
           return;
@@ -148,6 +153,19 @@ function CheckoutPageContent() {
             return;
           }
 
+          const activeVariants = Array.isArray(product.variants)
+            ? product.variants.filter((v: any) => v.isActive !== false)
+            : [];
+          const matchedVariant = rawVariantId
+            ? activeVariants.find((v: any) => v.id === rawVariantId) || null
+            : null;
+
+          if (activeVariants.length > 0 && !matchedVariant) {
+            throw new Error('Seleccioná una variante disponible desde la página del producto.');
+          }
+
+          setSelectedVariantId(matchedVariant ? matchedVariant.id : null);
+
           const mode: DeliveryMode =
             product.deliveryMode === 'DELIVERY_ONLY' || product.deliveryMode === 'PICKUP_ONLY'
               ? product.deliveryMode
@@ -156,7 +174,13 @@ function CheckoutPageContent() {
           setDeliveryType(mode === 'DELIVERY_ONLY' ? 'SHIPPING' : 'PICKUP');
 
           const isPhysical = product.type === 'PRODUCTO';
-          const maxQty = isPhysical ? clampOrderQuantity(product.stock, product.stock) : 1;
+          const effectiveStock = matchedVariant ? Number(matchedVariant.stock) : Number(product.stock);
+          const effectivePrice =
+            matchedVariant && typeof matchedVariant.price === 'number' && matchedVariant.price > 0
+              ? matchedVariant.price
+              : product.price;
+
+          const maxQty = isPhysical ? clampOrderQuantity(effectiveStock, effectiveStock) : 1;
           const initialQty = isPhysical ? clampOrderQuantity(rawQueryQty, maxQty) : 1;
           setQuantity(initialQty);
 
@@ -164,8 +188,8 @@ function CheckoutPageContent() {
           currentData = {
             type: 'PRODUCT',
             id: product.id,
-            title: product.title,
-            price: product.price,
+            title: matchedVariant ? `${product.title} (${matchedVariant.label})` : product.title,
+            price: effectivePrice,
             currency,
             image: product.images?.[0],
             sellerName: product.store?.name || product.creator?.name || 'Tienda Oficial',
@@ -194,7 +218,7 @@ function CheckoutPageContent() {
               price: Number(tx.targetNetAmount || tx.amount),
               currency: normalizeCurrencyCode(tx.product?.currency),
               sellerName: 'Acuerdo Privado',
-              storeId: tx.product?.storeId,
+              storeId: tx.storeId || tx.product?.storeId,
               isMpConnected: false,
               maxQuantity: 1,
             };
@@ -218,7 +242,7 @@ function CheckoutPageContent() {
 
     void fetchCheckoutData();
     return () => controller.abort();
-  }, [genericId, rawQueryQty, router]);
+  }, [genericId, rawQueryQty, rawVariantId, router]);
 
   const handleDeliveryTypeChange = (nextType: DeliveryType) => {
     if (productDeliveryMode === 'DELIVERY_ONLY' && nextType !== 'SHIPPING') return;
@@ -256,6 +280,7 @@ function CheckoutPageContent() {
             signal: controller.signal,
             body: JSON.stringify({
               productId: checkoutData.id,
+              variantId: selectedVariantId || undefined,
               quantity: safeQuantity,
               shippingCost: currentShipping,
               applyGatewaySurcharge: gateway === 'MERCADO_PAGO',
@@ -283,7 +308,7 @@ function CheckoutPageContent() {
 
     void syncQuote();
     return () => controller.abort();
-  }, [checkoutData, safeQuantity, deliveryType, shippingCost, gateway, isUsdCheckout]);
+  }, [checkoutData, selectedVariantId, safeQuantity, deliveryType, shippingCost, gateway, isUsdCheckout]);
 
   const handleQuoteReady = useCallback(
     (payload: {
@@ -383,7 +408,11 @@ function CheckoutPageContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...(checkoutData?.type === 'PRODUCT'
-            ? { productId: checkoutData.id, quantity: safeQuantity }
+            ? {
+                productId: checkoutData.id,
+                variantId: selectedVariantId || undefined,
+                quantity: safeQuantity,
+              }
             : { transactionId: checkoutData?.id }),
           paymentGateway: 'BIND',
           deliveryType: 'PICKUP',
@@ -423,7 +452,11 @@ function CheckoutPageContent() {
 
     const requestBody = {
       ...(checkoutData?.type === 'PRODUCT'
-        ? { productId: checkoutData.id, quantity: safeQuantity }
+        ? {
+            productId: checkoutData.id,
+            variantId: selectedVariantId || undefined,
+            quantity: safeQuantity,
+          }
         : { transactionId: checkoutData?.id }),
       paymentGateway: gateway,
       deliveryType,
@@ -656,6 +689,7 @@ function CheckoutPageContent() {
               {showInlineBrick && (
                 <MercadoPagoBrickView
                   productId={checkoutData.id}
+                  variantId={selectedVariantId}
                   quantity={safeQuantity}
                   amount={breakdown.buyerTotal}
                   deliveryType={deliveryType}

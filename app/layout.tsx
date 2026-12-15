@@ -8,6 +8,7 @@ import MandatoryReviewModal from "@/components/MandatoryReviewModal";
 import NextTopLoader from 'nextjs-toploader';
 import PostHogProvider from "@/providers/PostHogProvider";
 import { ToastProvider } from "@/components/ui/ToastProvider";
+import { CartProvider } from "@/providers/CartProvider";
 
 const quicksand = Quicksand({
   subsets: ["latin"],
@@ -48,14 +49,16 @@ export default function RootLayout({
         />
 
         <ToastProvider>
-          <Navbar />
-          <MandatoryReviewModal />
+          <CartProvider>
+            <Navbar />
+            <MandatoryReviewModal />
 
-          <div className="flex-grow flex flex-col">
-            <PostHogProvider>{children}</PostHogProvider>
-          </div>
+            <div className="flex-grow flex flex-col">
+              <PostHogProvider>{children}</PostHogProvider>
+            </div>
 
-          <Footer />
+            <Footer />
+          </CartProvider>
         </ToastProvider>
       </body>
     </html>
