@@ -18,6 +18,8 @@ declare global {
   }
 }
 
+const RESEND_COOLDOWN_SECONDS = 60;
+
 export default function RegisterPage() {
   const [step, setStep] = useState<1 | 2>(1);
   const [isLoading, setIsLoading] = useState(false);
@@ -37,8 +39,10 @@ export default function RegisterPage() {
   const [turnstileToken, setTurnstileToken] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [simulatedOtpCode, setSimulatedOtpCode] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   const emailSuggestion = getEmailTypoSuggestion(email);
+  const normalizedEmail = email.trim().toLowerCase();
 
   const calculateAge = (dateStr: string): number => {
     if (!dateStr) return 0;
@@ -60,6 +64,27 @@ export default function RegisterPage() {
       setTurnstileToken(token);
     };
   }, []);
+
+  // Contador visual de cooldown de 60 segundos para reenvío de OTP
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const syncCooldownFrom429 = (errorText?: string) => {
+    const match = typeof errorText === 'string' ? errorText.match(/(\d+)\s*seg/i) : null;
+    if (match) {
+      const secs = parseInt(match[1], 10);
+      if (Number.isFinite(secs) && secs > 0) {
+        setResendCooldown(Math.min(secs, RESEND_COOLDOWN_SECONDS));
+        return;
+      }
+    }
+    setResendCooldown(RESEND_COOLDOWN_SECONDS);
+  };
 
   // TASK 61A.1: Registro rápido con Google usando redirectTo dinámico
   const handleGoogleSignUp = async () => {
@@ -92,8 +117,9 @@ export default function RegisterPage() {
   const handleNextStep = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage('');
+    setIsSuccess(false);
 
-    if (!name || !email || !password || !phone || !birthDate) {
+    if (!name || !normalizedEmail || !password || !phone || !birthDate) {
       setMessage('Todos los campos son obligatorios para operar de forma segura.');
       return;
     }
@@ -119,42 +145,13 @@ export default function RegisterPage() {
       const response = await fetch(`${API_BASE}/auth/send-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: `+54${phone}` }),
+        body: JSON.stringify({
+          email: normalizedEmail,
+          phone: `+54${phone}`,
+        }),
       });
 
-      const data = await response.json();
-
-      if (response.ok) {
-        if (data.devOtp) {
-          setSimulatedOtpCode(data.devOtp);
-          setOtp(data.devOtp);
-        } else {
-          setSimulatedOtpCode(null);
-        }
-        setStep(2);
-      } else {
-        setMessage(`Error: ${data.error}`);
-      }
-    } catch {
-      setMessage('Error: No se pudo conectar con el servidor.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleResendOtp = async () => {
-    setMessage('');
-    setIsSuccess(false);
-    setIsResendingOtp(true);
-
-    try {
-      const response = await fetch(`${API_BASE}/auth/send-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: `+54${phone}` }),
-      });
-
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (response.ok) {
         if (data.devOtp) {
@@ -164,11 +161,57 @@ export default function RegisterPage() {
           setSimulatedOtpCode(null);
           setOtp('');
         }
-        setIsSuccess(true);
-        setMessage('Nuevo código generado correctamente.');
+        setResendCooldown(RESEND_COOLDOWN_SECONDS);
+        setStep(2);
       } else {
+        if (response.status === 429) {
+          syncCooldownFrom429(data.error);
+        }
+        setMessage(`Error: ${data.error || 'No se pudo enviar el código de verificación.'}`);
+      }
+    } catch {
+      setMessage('Error: No se pudo conectar con el servidor.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0 || isResendingOtp) return;
+
+    setMessage('');
+    setIsSuccess(false);
+    setIsResendingOtp(true);
+
+    try {
+      const response = await fetch(`${API_BASE}/auth/send-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: normalizedEmail,
+          phone: `+54${phone}`,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (response.ok) {
+        if (data.devOtp) {
+          setSimulatedOtpCode(data.devOtp);
+          setOtp(data.devOtp);
+        } else {
+          setSimulatedOtpCode(null);
+          setOtp('');
+        }
+        setResendCooldown(RESEND_COOLDOWN_SECONDS);
+        setIsSuccess(true);
+        setMessage('Te enviamos un nuevo código de 6 dígitos a tu correo electrónico.');
+      } else {
+        if (response.status === 429) {
+          syncCooldownFrom429(data.error);
+        }
         setIsSuccess(false);
-        setMessage(`Error: ${data.error}`);
+        setMessage(`Error: ${data.error || 'No se pudo reenviar el código.'}`);
       }
     } catch {
       setIsSuccess(false);
@@ -178,7 +221,7 @@ export default function RegisterPage() {
     }
   };
 
-  // TASK 61A.3: Registro ágil con emisión de sesión activa inmediata
+  // HOTFIX #069B: Verificación OTP por correo + registro y sesión inmediata
   const handleFinalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage('');
@@ -195,14 +238,17 @@ export default function RegisterPage() {
       const verifyResponse = await fetch(`${API_BASE}/auth/verify-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: `+54${phone}`, code: otp }),
+        body: JSON.stringify({
+          email: normalizedEmail,
+          code: otp,
+        }),
       });
 
-      const verifyData = await verifyResponse.json();
+      const verifyData = await verifyResponse.json().catch(() => ({}));
 
       if (!verifyResponse.ok) {
         setIsSuccess(false);
-        setMessage(`Error: ${verifyData.error}`);
+        setMessage(`Error: ${verifyData.error || 'El código ingresado no es válido o expiró.'}`);
         setIsLoading(false);
         return;
       }
@@ -211,7 +257,7 @@ export default function RegisterPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: email.trim(),
+          email: normalizedEmail,
           name: name.trim(),
           password,
           phone: `+54${phone}`,
@@ -222,7 +268,7 @@ export default function RegisterPage() {
         }),
       });
 
-      const registerData = await registerResponse.json();
+      const registerData = await registerResponse.json().catch(() => ({}));
 
       if (registerResponse.ok) {
         setIsSuccess(true);
@@ -243,7 +289,7 @@ export default function RegisterPage() {
         }, 900);
       } else {
         setIsSuccess(false);
-        setMessage(`Error: ${registerData.error}`);
+        setMessage(`Error: ${registerData.error || 'No se pudo completar el registro.'}`);
         setIsLoading(false);
       }
     } catch {
@@ -260,7 +306,10 @@ export default function RegisterPage() {
         {step === 2 && (
           <button
             type="button"
-            onClick={() => setStep(1)}
+            onClick={() => {
+              setStep(1);
+              setMessage('');
+            }}
             className="absolute top-6 left-6 md:top-8 md:left-8 flex items-center text-sm font-bold text-gray-400 hover:text-[#1a237e] transition-colors"
           >
             ← Volver
@@ -279,12 +328,12 @@ export default function RegisterPage() {
             priority
           />
           <h1 className="text-3xl font-black text-gray-900 tracking-tight mb-2">
-            {step === 1 ? 'Crear tu cuenta' : 'Verificación KYC'}
+            {step === 1 ? 'Crear tu cuenta' : 'Verificá tu correo'}
           </h1>
           <p className="text-gray-500 font-medium leading-tight">
             {step === 1
               ? 'Únete a Mission Vende y opera seguro'
-              : 'Ingresá el código de 6 dígitos para continuar.'}
+              : 'Ingresá el código de 6 dígitos que enviamos a tu email.'}
           </p>
         </div>
 
@@ -364,7 +413,7 @@ export default function RegisterPage() {
 
             <div>
               <label htmlFor="phone" className="mb-1 block text-sm font-bold text-gray-700">
-                Teléfono Celular (WhatsApp/SMS)
+                Teléfono Celular (contacto y envíos)
               </label>
               <div className="flex items-stretch shadow-sm rounded-xl">
                 <span className="inline-flex items-center justify-center px-4 rounded-l-xl border border-r-0 border-gray-200 bg-gray-100 text-gray-600 font-black text-sm select-none shrink-0 whitespace-nowrap">
@@ -381,11 +430,15 @@ export default function RegisterPage() {
                   required
                 />
               </div>
+              <p className="text-[11px] text-gray-500 font-medium mt-1">
+                Se usa para coordinar entregas con Neo Mandados. El código de seguridad llegará a tu
+                correo electrónico.
+              </p>
             </div>
 
             <div>
               <label htmlFor="email" className="mb-1 block text-sm font-bold text-gray-700">
-                Email
+                Correo Electrónico
               </label>
               <input
                 type="email"
@@ -496,7 +549,7 @@ export default function RegisterPage() {
               disabled={isLoading || !turnstileToken || !birthDate || !isAdult || !termsAccepted}
               className="w-full rounded-xl px-5 py-4 text-center font-black text-white text-lg transition-all transform mt-2 bg-[#1a237e] hover:bg-[#121858] hover:-translate-y-0.5 shadow-lg disabled:bg-gray-400 disabled:hover:translate-y-0 disabled:shadow-none"
             >
-              {isLoading ? 'Aguardá un momento...' : 'Siguiente: Verificar Identidad ➜'}
+              {isLoading ? 'Enviando código...' : 'Siguiente: Verificar correo ➜'}
             </button>
           </form>
         )}
@@ -528,16 +581,25 @@ export default function RegisterPage() {
             ) : (
               <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 text-center relative">
                 <p className="text-sm font-bold text-[#1a237e]">
-                  Te enviamos un código de seguridad por WhatsApp al número:
+                  Te enviamos un código de 6 dígitos a tu correo electrónico:
                 </p>
-                <p className="text-lg font-black text-gray-900 mt-1">🇦🇷 +54 {phone}</p>
+                <p className="text-base font-black text-gray-900 mt-1 break-all">
+                  📧 {normalizedEmail}
+                </p>
+                <p className="text-xs text-slate-600 font-medium mt-2">
+                  Si no lo ves en tu bandeja principal, revisá la carpeta de{' '}
+                  <span className="font-bold">Spam / Correo no deseado</span>.
+                </p>
 
                 <button
                   type="button"
-                  onClick={() => setStep(1)}
+                  onClick={() => {
+                    setStep(1);
+                    setMessage('');
+                  }}
                   className="text-xs font-bold text-gray-500 hover:text-[#1a237e] underline underline-offset-2 mt-3 block w-full transition-colors"
                 >
-                  ¿Número incorrecto? Modificar datos
+                  ¿Correo incorrecto? Modificar datos
                 </button>
               </div>
             )}
@@ -548,6 +610,8 @@ export default function RegisterPage() {
               </label>
               <input
                 type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
                 maxLength={6}
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
@@ -573,12 +637,14 @@ export default function RegisterPage() {
             <button
               type="button"
               onClick={handleResendOtp}
-              disabled={isLoading || isResendingOtp}
-              className="w-full text-center text-sm font-bold text-[#1a237e] hover:underline disabled:opacity-50"
+              disabled={isLoading || isResendingOtp || resendCooldown > 0}
+              className="w-full text-center text-sm font-bold text-[#1a237e] hover:underline disabled:opacity-50 disabled:no-underline"
             >
               {isResendingOtp
-                ? 'Generando nuevo código...'
-                : '¿Expiró o no llegó? Solicitar nuevo código 🔄'}
+                ? 'Enviando nuevo código...'
+                : resendCooldown > 0
+                  ? `Reenviar código en ${resendCooldown}s`
+                  : '¿Expiró o no llegó? Reenviar código 🔄'}
             </button>
           </form>
         )}
